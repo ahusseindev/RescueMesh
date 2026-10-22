@@ -1,0 +1,9 @@
+networkx>=3.2
+numpy
+pandas
+plotly
+streamlit
+fastapi
+uvicorn
+scipy
+pytest

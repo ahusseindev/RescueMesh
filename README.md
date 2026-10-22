@@ -1,2 +1,60 @@
-# RescueMesh
-Multi-Agent Emergency Response System
+# RescueMesh — Autonomous Multi-Agent Emergency Response
+
+## Setup
+```bash
+python -m venv .venv 
+.venv\Scripts\activate
+pip install -r requirements.txt
+pytest
+streamlit run ui/app.py
+```
+
+## Interfaces المتفق عليها (ممنوع تتغير بدون إعلام الكل)
+| الملف | اللي بيتثبت |
+|---|---|
+| `communication/message.py` | `Message` + قائمة `Performative` |
+| `communication/bus.py` | `send / broadcast / read_inbox / register` |
+| `agents/base_agent.py` | `perceive / reason / decide / act / send / explain` |
+| `environment/city_graph.py` | `travel_time / shortest_path / set_weight / close_edge / open_edge` |
+| `communication/negotiation.py` | دوال Utility / AwardScore / HospitalScore / Preemption |
+| `simulation/metrics.py` | `on_*` hooks (الوكلاء بينادوها، مش بيحسبوا metrics بنفسهم) |
+| Report dict | `{location, type, severity(1-4), victims}` |
+
+## Ownership
+| المحور | الملفات | عدد |
+|---|---|---|
+| Core & Architecture | `agents/base_agent.py`, `simulation/model.py`, `backend/*` | 2 |
+| Environment & Traffic | `environment/*`, `agents/traffic_agent.py` | 2 |
+| Incident Agent | `agents/incident_agent.py` | 1 |
+| Ambulance Agent | `agents/ambulance_agent.py`, `planning/routing.py` | 2 |
+| Hospital Agent | `agents/hospital_agent.py` | 1 |
+| Communication & Negotiation | `communication/*` | 1 |
+| UI | `ui/app.py` | 2 |
+| Experiments & Report | `simulation/scenarios.py`, `simulation/metrics.py`, `baseline/*` | 1 |
+
+## Git workflow
+- `main` محمي: ممنوع push مباشر. كل حد يشتغل على branch: `feature/<axis>-<name>`.
+- Pull Request + مراجعة واحدة على الأقل قبل الدمج.
+- كل حد يكتب unit tests لجزئه في `tests/`.
+- تعديل أي Interface = Issue الأول وإعلام الكل.
+
+## ترتيب البناء (من الدوكيومنت)
+1. الأساس: BaseAgent + Bus + CityGraph (موجودين كـ skeleton)
+2. الوكلاء الأربعة
+3. Contract Net + Replanning + تفاوض المستشفيات
+4. الواجهة  5. التجارب  6. التقرير
+
+---
+## Wave 0 (DONE) - ما اتعمل قبل توزيع التاسكات
+- `communication/schemas.py`: حقول `content` لكل Performative. الـ Bus بيرفض أي رسالة غلط (`bus.strict`). الجدول في `docs/MESSAGE_SCHEMAS.md`.
+- `CityGraph`: مدينة grid متصلة دايمًا + `eta_norm`, `nodes_within`, `nodes_data`, `edges_data`.
+- `RescueModel` READ API للـ UI: `snapshot()`, `messages(...)`, `explanations()`, `agent(id)`, `due_events()`.
+- الوكلاء بيعدوا `agent.last_decision` (نص بسيط) لشاشة Decision Explanation.
+- `tests/stubs.py`: `make_model`, `fake_cfp`, `fake_propose` علشان كل واحد يختبر وكيله لوحده.
+
+### قواعد الشغل
+1. الـ UI يقرأ من `model.snapshot()` و`model.messages()` بس، ما يدخلش جوه الوكلاء.
+2. أي رسالة تتبعت لازم تطابق `schemas.py`. محتاج حقل جديد؟ افتح Issue وعدّل الـ schema في نفس الـ PR.
+3. الوكلاء يحدّثوا `self.state["status"]` وباقي حقول الـ snapshot (ambulance: status/task/route/eta - hospital: free/reserved/occupied/congestion - incident: status).
+4. الـ Metrics تتسجل عن طريق `model.metrics.on_*` بس.
+5. `pytest` لازم يعدي قبل أي PR.
