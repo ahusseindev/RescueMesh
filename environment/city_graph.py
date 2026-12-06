@@ -108,3 +108,38 @@ class CityGraph:
 
     def _open_view(self):
         return nx.subgraph_view(self.g, filter_edge=lambda u, v: not self.g.edges[u, v]["closed"])
+
+    # ------------------------------------------------------------------ placement API
+    def _farthest_point_nodes(self, k, start_node):
+        """Deterministically pick k distinct nodes using greedy farthest-point on base_time."""
+        if isinstance(k, bool) or not isinstance(k, int):
+            raise TypeError(f"k must be an int, got {type(k).__name__}")
+        if k < 0:
+            raise ValueError(f"k must be non-negative, got {k}")
+        if k == 0:
+            return []
+        nodes = sorted(self.g.nodes)
+        if k > len(nodes):
+            raise ValueError(f"Requested {k} nodes, but graph only has {len(nodes)}")
+        dists = dict(nx.all_pairs_dijkstra_path_length(self.g, weight="base_time"))
+        chosen = [start_node]
+        chosen_set = {start_node}
+        while len(chosen) < k:
+            # Maximize minimum distance to already-chosen nodes; unreachable => inf; tie-break by smallest node id.
+            best = max(
+                (n for n in nodes if n not in chosen_set),
+                key=lambda n: (min(dists[n].get(c, float("inf")) for c in chosen), -n),
+            )
+            chosen.append(best)
+            chosen_set.add(best)
+        return chosen
+
+    def place_hospitals(self, k):
+        """Return k well-spaced distinct nodes for hospitals via greedy farthest-point."""
+        nodes = sorted(self.g.nodes)
+        return self._farthest_point_nodes(k, start_node=nodes[-1] if nodes else None)
+
+    def place_ambulances(self, k):
+        """Return k well-spaced distinct nodes for ambulances via greedy farthest-point."""
+        nodes = sorted(self.g.nodes)
+        return self._farthest_point_nodes(k, start_node=nodes[0] if nodes else None)
