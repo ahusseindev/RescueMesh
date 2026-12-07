@@ -143,3 +143,12 @@ class CityGraph:
         """Return k well-spaced distinct nodes for ambulances via greedy farthest-point."""
         nodes = sorted(self.g.nodes)
         return self._farthest_point_nodes(k, start_node=nodes[0] if nodes else None)
+
+    def alternative_exists(self, a, b, edge):
+        """True if a and b stay connected over open roads without using `edge`."""
+        ek = edge_key(*edge)
+        view = nx.subgraph_view(
+            self.g,
+            filter_edge=lambda u, v: not self.g.edges[u, v]["closed"] and edge_key(u, v) != ek,
+        )
+        return nx.has_path(view, a, b)

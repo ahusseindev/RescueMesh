@@ -320,3 +320,12 @@ def test_load_s2_high_load_and_s5_critical_scenarios():
     )
     assert len(gen.spawn_step(20)) >= 5
 
+def test_alternative_exists():
+    city = CityGraph(n_nodes=16, n_edges=28, seed=42)
+    u, v = next(iter(city.g.edges))
+    assert city.alternative_exists(u, v, (u, v)) is True
+
+    # اعزل u بحيث الضلع (u, v) يبقى طريقه الوحيد
+    city.g.remove_edges_from(list(city.g.edges(u)))
+    city.g.add_edge(u, v, base_time=2.0, weight=2.0, closed=False)
+    assert city.alternative_exists(u, v, (u, v)) is False
