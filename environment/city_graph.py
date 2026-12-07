@@ -43,7 +43,7 @@ class CityGraph:
 
     def _add(self, g, u, v, factor=1.0):
         (x1, y1), (x2, y2) = g.nodes[u]["pos"], g.nodes[v]["pos"]
-        t = round(math.dist((x1, y1), (x2, y2)) * factor * self.rng.uniform(1.5, 3.0), 2)
+        t = round(math.dist((x1, y1), (x2, y2)) * factor * self.rng.uniform(2.5, 4.5), 2)
         g.add_edge(u, v, base_time=t, weight=t, closed=False)
 
     # ------------------------------------------------------------------ routing API
