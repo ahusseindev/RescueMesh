@@ -40,6 +40,7 @@ tab_map, tab_log, tab_explain, tab_report, tab_results = st.tabs(
     ["Map", "Log", "Explain", "Report", "Results"])
 
 with tab_map:
+    map_view.render_kpis(snapshot)
     map_view.render_map(snapshot)
     map_view.render_agents(snapshot)
 with tab_log:

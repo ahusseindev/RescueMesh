@@ -105,3 +105,15 @@ def render_agents(snapshot):
              "eta": a["eta"]} for a in snapshot["ambulances"]]
     st.subheader("Ambulances")
     st.dataframe(rows, use_container_width=True, hide_index=True)
+
+
+def render_kpis(snapshot):
+    active = [i for i in snapshot["incidents"] if i["status"] != "Resolved"]
+    idle = [a for a in snapshot["ambulances"] if a["status"] == "Idle"]
+    avg = snapshot["metrics"].get("avg_response_time")
+
+    c1, c2, c3, c4 = st.columns(4)
+    c1.metric("Time (t)", snapshot["time"])
+    c2.metric("Active incidents", len(active))
+    c3.metric("Idle ambulances", f"{len(idle)} / {len(snapshot['ambulances'])}")
+    c4.metric("Avg response time", "-" if avg is None else f"{avg:.1f}")
