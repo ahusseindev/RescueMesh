@@ -11,17 +11,30 @@ st.set_page_config(page_title="RescueMesh", layout="wide")
 st.title("RescueMesh")
 
 name = st.sidebar.selectbox("Scenario", list(SCENARIOS))
-use_fake = st.sidebar.checkbox("Use fake data (UI testing)", value=True)
+use_fake = st.sidebar.checkbox("Use fake data (UI testing)", value=False)
 
 if "model" not in st.session_state or st.sidebar.button("Reset"):
     st.session_state.model = RescueModel(SCENARIOS[name])
+    st.session_state.history = {}
 m = st.session_state.model
 if st.sidebar.button("Step"):
     m.step()
 
 controls_view.render_controls(m)
 
-snapshot = fake_snapshot() if use_fake else m.snapshot()
+live = fake_snapshot() if use_fake else m.snapshot()
+
+# ---- replay: keep one snapshot per time step ----
+history = st.session_state.setdefault("history", {})
+history[live["time"]] = live
+times = sorted(history)
+if len(times) > 1:
+    chosen = st.sidebar.select_slider("Replay (go back in time)", options=times, value=times[-1])
+else:
+    chosen = times[-1]
+snapshot = history[chosen]
+if chosen != times[-1]:
+    st.warning(f"Replay mode: showing t = {chosen} (live is t = {times[-1]})")
 
 tab_map, tab_log, tab_explain, tab_report, tab_results = st.tabs(
     ["Map", "Log", "Explain", "Report", "Results"])
