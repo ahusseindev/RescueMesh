@@ -21,20 +21,26 @@ def render_map(snapshot):
     pos = {n["id"]: n["pos"] for n in snapshot["nodes"]}
     fig = go.Figure()
 
-    # roads, one trace per edge so each gets its own color
+    # roads, grouped by style (3 congestion colors + closed) for speed
+    groups = {}
     for e in snapshot["edges"]:
-        x0, y0 = pos[e["u"]]
-        x1, y1 = pos[e["v"]]
         if e["closed"]:
-            line = dict(color="#9e9e9e", width=3, dash="dash")
+            key = ("#9e9e9e", "dash")
         else:
-            line = dict(color=_congestion_color(e["congestion"]), width=3)
+            key = (_congestion_color(e["congestion"]), "solid")
+        groups.setdefault(key, []).append(e)
+    for (color, dash), edges in groups.items():
+        xs, ys, texts = [], [], []
+        for e in edges:
+            x0, y0 = pos[e["u"]]
+            x1, y1 = pos[e["v"]]
+            xs += [x0, x1, None]
+            ys += [y0, y1, None]
+            texts += [f"{e['u']}-{e['v']} | w {e['weight']:.2f} | cong {e['congestion']:.2f}"
+                      + (" | CLOSED" if e["closed"] else "")] * 3
         fig.add_trace(go.Scatter(
-            x=[x0, x1], y=[y0, y1], mode="lines", line=line,
-            hoverinfo="text",
-            text=f"{e['u']}-{e['v']} | weight {e['weight']:.2f} | congestion {e['congestion']:.2f}"
-                 + (" | CLOSED" if e["closed"] else ""),
-            showlegend=False))
+            x=xs, y=ys, mode="lines", line=dict(color=color, width=3, dash=dash),
+            hoverinfo="text", text=texts, showlegend=False))
 
     # nodes
     fig.add_trace(go.Scatter(
