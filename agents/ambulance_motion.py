@@ -68,7 +68,10 @@ class MotionMixin:
             self._treat_left = self._severity() + 2
             self._report_status("OnScene")
         elif status == "Transporting":
-            self.state["status"] = "AtHospital"   # A1 then calls on_arrived_at_hospital() (phase 4)
+            self.state["status"] = "AtHospital"
+            hook = getattr(self, "on_arrived_at_hospital", None)   # A1 hook
+            if hook:
+                hook()
         elif status == "Returning":
             self.state.update(status="Idle", task=None, patient=None, route=[])
 
