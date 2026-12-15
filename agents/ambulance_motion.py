@@ -6,6 +6,8 @@ from planning.routing import plan_route, route_edges, should_replan
 
 MOVING = ("EnRoute", "Transporting", "Returning")
 NEAR_HOPS = 2   # partial observability: react to roads within 2 nodes
+ENABLE_REPLANNING = True        # ablation flag
+MAX_REPLANS_PER_MISSION = 2     # anti-oscillation cap for optional replans
 
 
 class MotionMixin:
@@ -27,6 +29,7 @@ class MotionMixin:
 
     # ---------- mission API (called by A1) ----------
     def start_mission(self, location):
+        self._replans = 0
         self._plan(location, "EnRoute")
 
     def start_transport(self, hospital_node):
@@ -103,6 +106,8 @@ class MotionMixin:
 
     def handle_road_update(self, content):
         """Replan if the road change affects my route. Returns True if replanned."""
+        if not ENABLE_REPLANNING:
+            return False
         route = self.state.get("route") or []
         if self.state.get("status") not in MOVING or len(route) < 2:
             return False
@@ -120,11 +125,14 @@ class MotionMixin:
         old_eta = self._remaining_eta()
         now = self.model.time
         last = getattr(self, "_last_replan_t", -10**9)
-        if closed_on_route or should_replan(old_eta, new_eta, last, now):
+        optional = (getattr(self, "_replans", 0) < MAX_REPLANS_PER_MISSION
+                    and should_replan(old_eta, new_eta, last, now))
+        if closed_on_route or optional:
             self.state["route"] = list(path)
             self.state["eta"] = new_eta
             self._progress = 0
             self._last_replan_t = now
+            self._replans = getattr(self, "_replans", 0) + 1
             self.model.metrics.on_replan()
             return True
         return False

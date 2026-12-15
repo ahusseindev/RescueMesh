@@ -125,3 +125,24 @@ def test_failed_ambulance_is_silent():
     assert amb.state["task"] is None
     amb.advance()
     assert amb.sent == []
+
+
+def test_replanning_flag_off(monkeypatch):
+    import agents.ambulance_motion as m
+    amb = Amb()
+    amb.start_mission("C")
+    monkeypatch.setattr(m, "ENABLE_REPLANNING", False)
+    amb.model.city.g.edges["B", "C"]["closed"] = True
+    assert not amb.handle_road_update({"edge": ["B", "C"], "weight": 3, "closed": True})
+    assert amb.model.metrics.replans == 0
+
+
+def test_optional_replans_are_capped():
+    amb = Amb()
+    amb.start_mission("C")
+    amb.model.city.g.edges["B", "C"]["closed"] = True
+    assert amb.handle_road_update({"edge": ["B", "C"], "weight": 3, "closed": True})  # forced
+    amb._replans = 2                       # cap reached
+    amb.model.city.g.edges["B", "C"]["closed"] = False
+    amb.model.time = 10
+    assert not amb.handle_road_update({"edge": ["B", "C"], "weight": 3, "closed": False})
