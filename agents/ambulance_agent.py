@@ -1,12 +1,13 @@
 """Ambulance Agent.  OWNER: Ambulance Agent
 States: Idle -> Bidding -> EnRoute -> OnScene -> Transporting -> AtHospital -> Returning -> Idle"""
 from .base_agent import BaseAgent
+from .ambulance_motion import MotionMixin
 from communication.message import Performative as P
 from communication import negotiation as neg
 from planning import routing
 
 
-class AmbulanceAgent(BaseAgent):
+class AmbulanceAgent(MotionMixin, BaseAgent):
     agent_type = "ambulance"
 
     def __init__(self, agent_id, model, location, equipment="BLS"):
@@ -26,4 +27,4 @@ class AmbulanceAgent(BaseAgent):
 
     def act(self, decision):
         # TODO: send messages, move one step along route, treat on scene, handover
-        pass
+        self.advance()
