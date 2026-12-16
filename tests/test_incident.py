@@ -237,6 +237,17 @@ def test_cancel_preempted_opens_a_new_round():
     assert inc.state["status"] == "Negotiating"
     assert cfps(m)[-1].content["units_needed"] == 1
     assert "preempted" in inc.last_decision
+def test_cancel_failure_opens_a_new_round():
+    m, inc = assigned_incident()
+
+    say(m, P.CANCEL, "ambulance_1", inc, reason="failure")
+    go(m, inc, 5)
+
+    assert inc.state["assigned"] == []
+    assert inc.state["round"] == 2
+    assert inc.state["status"] == "Negotiating"
+    assert cfps(m)[-1].content["units_needed"] == 1
+    assert "failure" in inc.last_decision
 
 
 def test_failure_status_opens_a_new_round():
