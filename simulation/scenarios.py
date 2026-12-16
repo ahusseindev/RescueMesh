@@ -7,6 +7,19 @@ SCENARIOS = {
     "S2_high_load":       {**BASE, "incident_rate_per_step": 0.4, "ambulances": 6},
     "S3_road_closures":   {**BASE, "events": [{"t": 30, "type": "road_closure", "edge": [0, 1], "duration": 20}]},
     "S4_hospital_full":   {**BASE, "hospital_capacity": 2},
-    "S5_critical_shortage": {**BASE},  # TODO: many severity-4, few ambulances
-    "S6_unit_failure":    {**BASE},   # TODO: events of type ambulance_failure
+    "S5_critical_shortage": {
+        **BASE,
+        "ambulances": 2,
+        "incident_rate_per_step": 0.39,
+        "steps": 150,
+        "events": [{"t": 30, "type": "ambulance_failure", "ambulance_id": "ambulance_0"}],
+    },
+    "S6_unit_failure": {
+        **BASE,
+        "steps": 150,
+        "events": [
+            {"t": 30, "type": "ambulance_failure", "ambulance_id": "ambulance_0"},
+            {"t": 50, "type": "road_closure", "edge": [1, 2], "duration": 25},
+        ],
+    },
 }
