@@ -63,6 +63,14 @@ def test_classify_severity():
     assert classify_severity({"severity": 4, "victims": 5}) == 4  # never above 4
     assert classify_severity({}) == 1  # missing -> 1
 
+def test_incident_stores_classified_severity_in_report():
+    m = make_model()
+    report = dict(location=3, type="traffic", severity=2, victims=3)
+
+    inc = m.submit_report(report)
+
+    assert report["severity"] == 3
+    assert inc.state["severity"] == 3
 
 def test_units_needed():
     assert units_needed({"victims": 1}) == 1
@@ -97,7 +105,8 @@ def test_first_step_broadcasts_cfp():
     assert (
         inc.state["status"] == "Negotiating" and inc.state["deadline"] == ROUND_LENGTH
     )
-    assert len(cfps(m)) == 3  # one per ambulance inside the radius
+    assert len(cfps(m)) == 2
+    assert {x.receiver for x in cfps(m)} == {"ambulance_1", "ambulance_2"}  # one per ambulance inside the radius
     assert all(validate_content(P.CALL_FOR_PROPOSALS, x.content) == [] for x in cfps(m))
 
 
