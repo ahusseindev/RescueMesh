@@ -257,6 +257,20 @@ def test_at_most_one_cfp_round_every_three_steps():
     assert rounds <= 12 // ROUND_LENGTH + 1
     assert urgencies[-1] > urgencies[0]  # urgency keeps rising while nobody answers
 
+def test_urgency_increases_with_waiting_time():
+    m = make_model()
+    inc = m.submit_report(
+        dict(location=3, type="traffic", severity=2, victims=1)
+    )
+
+    initial = inc.state["urgency"]
+
+    go(m, inc, 3)
+    after_three_steps = inc.state["urgency"]
+
+    assert abs(after_three_steps - (initial + 0.15)) < 1e-9
+    assert after_three_steps > initial    
+
 
 def test_ui_fields_are_readable():
     m, inc = new_incident()
