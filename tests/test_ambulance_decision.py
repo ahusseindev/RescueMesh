@@ -218,6 +218,3 @@ def test_critical_mission_preempts_current_mission():
         and msg.content["reason"] == "preempted"
         for msg in cancels
     )
-
-
-
