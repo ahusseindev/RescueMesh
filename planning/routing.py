@@ -12,3 +12,8 @@ def plan_route(city, src, dst):
 def should_replan(old_eta, new_eta, last_replan_t, now, threshold=1.0, cooldown=3):
     """Stability controls: improvement threshold + cooldown (Section 12.1)."""
     return (old_eta - new_eta) > threshold and (now - last_replan_t) >= cooldown
+
+
+def route_edges(path):
+    """Return the edges [(a, b), ...] along a node path."""
+    return list(zip(path, path[1:]))
