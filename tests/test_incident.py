@@ -280,7 +280,7 @@ def test_urgency_increases_with_waiting_time():
     after_three_steps = inc.state["urgency"]
 
     assert abs(after_three_steps - (initial + 0.15)) < 1e-9
-    assert after_three_steps > initial    
+    assert after_three_steps > initial
 
 
 def test_ui_fields_are_readable():
