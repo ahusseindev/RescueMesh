@@ -1,69 +1,91 @@
 import argparse
 import csv
-import os
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
 from baseline.centralized import run_baseline
 from simulation.model import RescueModel
 from simulation.scenarios import SCENARIOS
 
 
-def _resolve_scenarios(names):
-    if not names or "all" in names:
-        return list(SCENARIOS.keys())
-    resolved = []
-    for name in names:
-        if name in SCENARIOS:
-            resolved.append(name)
+def _resolve_scenario(name: str):
+    if name in SCENARIOS:
+        return name, SCENARIOS[name]
+    matches = [k for k in SCENARIOS if k.startswith(name + "_")]
+    if len(matches) == 1:
+        return matches[0], SCENARIOS[matches[0]]
+    raise ValueError(f"Unknown scenario: {name}")
+
+
+def _parse_seeds(seeds_str: str):
+    seeds = []
+    for part in seeds_str.split(","):
+        part = part.strip()
+        if not part:
+            continue
+        if "-" in part:
+            a, b = part.split("-", 1)
+            seeds.extend(range(int(a), int(b) + 1))
         else:
-            matches = [k for k in SCENARIOS if k.startswith(name + "_")]
-            resolved.extend(matches)
-    return resolved
+            seeds.append(int(part))
+    return seeds
 
 
-def run_single(scenario_name, seed):
-    base_cfg = SCENARIOS[scenario_name]
-    cfg_mas = {**base_cfg, "seed": seed}
-    cfg_base = {**base_cfg, "seed": seed}
-
-    model = RescueModel(cfg_mas)
-    mas_res = model.run()
-    base_res = run_baseline(cfg_base)
-
-    rows = []
-    for system_name, res in [("multi_agent", mas_res), ("baseline", base_res)]:
-        row = {
-            "scenario": scenario_name,
-            "seed": seed,
-            "system": system_name,
-            **res,
-        }
-        rows.append(row)
-    return rows
+def _save_csv(out_dir: Path, scenario_key: str, rows: list[dict]) -> Path:
+    out_dir.mkdir(parents=True, exist_ok=True)
+    csv_path = out_dir / f"{scenario_key}_results.csv"
+    fieldnames = [
+        "scenario",
+        "seed",
+        "model",
+        "avg_response_time",
+        "avg_time_to_hospital",
+        "unserved",
+        "replans",
+        "overloads",
+        "messages",
+    ]
+    with csv_path.open("w", newline="", encoding="utf-8") as f:
+        writer = csv.DictWriter(f, fieldnames=fieldnames, extrasaction="ignore")
+        writer.writeheader()
+        writer.writerows(rows)
+    return csv_path
 
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--scenarios", nargs="+", default=["S1"])
-    parser.add_argument("--seeds", type=int, default=5)
-    parser.add_argument("--out_dir", default="data/results")
+    parser.add_argument("--scenario", required=True)
+    parser.add_argument("--seeds", required=True)
+    parser.add_argument("--output-dir", default="data/results")
+    parser.add_argument("--no-csv", action="store_true")
     args = parser.parse_args()
 
-    os.makedirs(args.out_dir, exist_ok=True)
-    selected = _resolve_scenarios(args.scenarios)
+    key, base_cfg = _resolve_scenario(args.scenario)
+    seeds = _parse_seeds(args.seeds)
+    print(f"Scenario: {key} | Seeds: {seeds}")
 
-    for scenario_name in selected:
-        all_rows = []
-        for s in range(1, args.seeds + 1):
-            rows = run_single(scenario_name, s)
-            all_rows.extend(rows)
+    csv_rows = []
+    for seed in seeds:
+        cfg = {**base_cfg, "seed": seed}
+        rm_res = RescueModel(cfg).run()
+        bl_res = run_baseline(cfg)
+        print(f"--- Seed {seed} ---")
+        print("RescueMesh:", rm_res)
+        print("Baseline  :", bl_res)
 
-        out_path = os.path.join(args.out_dir, f"{scenario_name}.csv")
-        fieldnames = list(all_rows[0].keys())
-        with open(out_path, "w", newline="", encoding="utf-8") as f:
-            writer = csv.DictWriter(f, fieldnames=fieldnames)
-            writer.writeheader()
-            writer.writerows(all_rows)
+        if "incidents" in rm_res and "incidents" in bl_res:
+            assert rm_res["incidents"] == bl_res["incidents"]
 
-        print(f"Saved {out_path} ({len(all_rows)} rows)")
+        csv_rows.append({"scenario": key, "seed": seed, "model": "RescueMesh", **rm_res})
+        csv_rows.append({"scenario": key, "seed": seed, "model": "Baseline", **bl_res})
+
+    if not args.no_csv:
+        saved_path = _save_csv(Path(args.output_dir), key, csv_rows)
+        print(f"Saved CSV: {saved_path}")
 
 
 if __name__ == "__main__":
