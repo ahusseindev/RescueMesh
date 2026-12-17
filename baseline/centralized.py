@@ -118,10 +118,3 @@ def run_baseline(cfg):
         metrics.on_step(dummy_model)
 
     return metrics.summary(dummy_model)
-```[cite: 16, 18, 20, 21]
-
----
-
-
-   ```powershell
-   python -c "from baseline.centralized import run_baseline; from simulation.scenarios import SCENARIOS; print(run_baseline(SCENARIOS['S1_low_load']))"
