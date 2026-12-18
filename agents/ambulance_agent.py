@@ -153,6 +153,7 @@ class AmbulanceAgent(MotionMixin, BaseAgent):
                 continue
 
             candidates.append({
+                "id": msg.conversation_id,
                 "message": msg,
                 "utility": bid["utility"],
                 "eta": bid["eta"]
@@ -161,8 +162,8 @@ class AmbulanceAgent(MotionMixin, BaseAgent):
         if not candidates:
             return None
 
-        # Highest-utility accepted proposal wins.
-        winner = max(candidates, key=lambda item: item["utility"])
+        # Highest-utility accepted proposal wins (with ETA & id tie-breakers).
+        winner = neg.resolve_double_award(candidates)
 
         status = self.state["status"]
 
@@ -215,10 +216,18 @@ class AmbulanceAgent(MotionMixin, BaseAgent):
             "Idle", "Returning", "EnRoute"
         )
 
-        for msg in beliefs:
-            if msg.performative != P.CALL_FOR_PROPOSALS:
-                continue
+        cfps = [
+            {
+                "msg": msg,
+                "urgency": neg.urgency(int(msg.content.get("severity", 2)), 0),
+                "severity": int(msg.content.get("severity", 2)),
+            }
+            for msg in beliefs
+            if msg.performative == P.CALL_FOR_PROPOSALS
+        ]
 
+        for entry in neg.order_by_urgency(cfps):
+            msg = entry["msg"]
             decision = self._handle_cfp(msg, available=available)
             decisions.append(decision)
 
