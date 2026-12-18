@@ -134,7 +134,7 @@ class HospitalAgent(BaseAgent):
 
     def _decide_bed(self, msg, free, now):
         severity = msg.content["severity"]
-        specialty = msg.content["specialty"]
+        specialty = msg.content.get("specialty_needed") or msg.content["specialty"]
         if type(severity) is not int or not 1 <= severity <= 4:
             raise ValueError("severity must be an integer from 1 to 4")
 

@@ -9,8 +9,10 @@ from .base_agent import BaseAgent
 from .ambulance_motion import MotionMixin
 from communication.message import Performative as P
 from communication import negotiation as neg
+from environment.incident_generator import specialty_for
 from planning import routing
-from .ambulance_motion import MotionMixin
+
+ENABLE_PREEMPTION = True
 
 
 class AmbulanceAgent(MotionMixin, BaseAgent):
@@ -30,11 +32,20 @@ class AmbulanceAgent(MotionMixin, BaseAgent):
             eta=None,
             utility=None,
             task_conversation=None,
-            task_location=None
+            task_location=None,
+            incident_type="traffic",
+            severity=2,
         )
 
         # conversation_id -> details of our sent proposal
         self._bids = {}
+        self._neighbour_status = {}
+        self._hospital_offers = []
+        self._hospital_query_until = None
+        self._target_hospital = None
+        self._hospital_wait_until = None
+        self._bed_request_until = None
+        self._bidding_deadline = None
 
         self._last_beacon = -1
 
@@ -80,12 +91,19 @@ class AmbulanceAgent(MotionMixin, BaseAgent):
 
         eta_norm = self.model.city.eta_norm(eta)
 
-        # Count other idle ambulances as available neighbours.
-        idle_neighbours = sum(
-            1 for ambulance in self.model.ambulances
-            if ambulance.id != self.id
-            and ambulance.state.get("status") == "Idle"
-        )
+        # Count other idle neighbours from received STATUS_BEACONs (with fallback if none received yet).
+        now = getattr(self.model, "time", 0)
+        if self._neighbour_status:
+            idle_neighbours = sum(
+                1 for st, seen_t in self._neighbour_status.values()
+                if st == "Idle" and (now - seen_t) <= 10
+            )
+        else:
+            idle_neighbours = sum(
+                1 for ambulance in self.model.ambulances
+                if ambulance.id != self.id
+                and ambulance.state.get("status") == "Idle"
+            )
 
         opportunity_cost = 1.0 / (1 + idle_neighbours)
 
@@ -101,7 +119,7 @@ class AmbulanceAgent(MotionMixin, BaseAgent):
         if status == "EnRoute":
             current_utility = self.state.get("utility")
 
-            if current_utility is None or not neg.should_preempt(
+            if not ENABLE_PREEMPTION or current_utility is None or not neg.should_preempt(
                 utility,
                 current_utility,
                 on_scene_yet=False
@@ -118,7 +136,8 @@ class AmbulanceAgent(MotionMixin, BaseAgent):
                 "equipment": self.equipment
             },
             "utility_value": float(utility),
-            "incident_location": incident_location
+            "incident_location": incident_location,
+            "deadline": int(content.get("deadline", getattr(self.model, "time", 0) + 3)),
         }
 
     def _prepare_acceptances(self, messages):
@@ -231,6 +250,9 @@ class AmbulanceAgent(MotionMixin, BaseAgent):
         self.state["task_conversation"] = msg.conversation_id
         self.state["task_location"] = location
         self.state["utility"] = float(utility)
+        self.state["severity"] = int(msg.content.get("severity", 2))
+        self.state["incident_type"] = msg.content.get("incident_type", "traffic")
+        self._bidding_deadline = None
 
         route_eta = self.state["eta"]
 
@@ -311,8 +333,129 @@ class AmbulanceAgent(MotionMixin, BaseAgent):
             receiver_type="ambulance"
         )
 
+    def choose_hospital(self):
+        self._hospital_offers = []
+        delay_pad = 2 * getattr(self.model.bus, "delay_steps", 0)
+        self._hospital_query_until = self.now + 2 + delay_pad
+        self.broadcast(
+            P.HOSPITAL_QUERY,
+            self.state.get("task_conversation") or self.id,
+            {
+                "severity": int(self.state.get("severity", 2)),
+                "specialty_needed": specialty_for(self.state.get("incident_type", "traffic")),
+            },
+            receiver_type="hospital",
+        )
+
+    def _request_best_hospital(self):
+        if not self._hospital_offers:
+            self._hospital_wait_until = self.now + 3
+            return
+        spec = specialty_for(self.state.get("incident_type", "traffic"))
+        sev = int(self.state.get("severity", 2))
+        scored = []
+        for offer in self._hospital_offers:
+            h = self.model.agent(offer["sender"])
+            if h is None:
+                continue
+            tt = self.model.city.travel_time(self.location, h.location)
+            spec_match = 1.0 if spec in offer.get("specialties", []) else 0.0
+            score = neg.hospital_score(
+                self.model.city.eta_norm(tt),
+                spec_match,
+                offer.get("free_beds", 0),
+                offer.get("capacity", 1),
+                offer.get("congestion", 0.0),
+            )
+            scored.append((score, offer["sender"], h.location))
+        scored.sort(key=lambda x: x[0], reverse=True)
+        self._hospital_offers = [
+            {"sender": s, "location": loc, "score": sc} for sc, s, loc in scored
+        ]
+        if self._hospital_offers:
+            top = self._hospital_offers.pop(0)
+            self._target_hospital = top["sender"]
+            delay_pad = 2 * getattr(self.model.bus, "delay_steps", 0)
+            self._bed_request_until = self.now + 4 + delay_pad
+            self.send(
+                P.BED_REQUEST,
+                top["sender"],
+                self.state.get("task_conversation") or self.id,
+                {
+                    "incident_id": self.state.get("task") or self.id,
+                    "severity": sev,
+                    "specialty_needed": spec,
+                    "eta": round(self.model.city.travel_time(self.location, top["location"]), 2),
+                },
+            )
+
+    def on_arrived_at_hospital(self):
+        task = self.state.get("task")
+        conv = self.state.get("task_conversation") or task or self.id
+        if self._target_hospital:
+            self.send(
+                P.HANDOVER,
+                self._target_hospital,
+                conv,
+                {"incident_id": task or self.id, "severity": int(self.state.get("severity", 2))},
+            )
+        if task:
+            self.model.metrics.on_hospital_arrival(task, self.now)
+            self.send(P.STATUS_UPDATE, task, conv, {"status": "Delivered"})
+        self._target_hospital = None
+        self.start_return(getattr(self, "home", self.location))
+
+    def _handle_hospital_and_beacon_messages(self, inbox):
+        for msg in inbox:
+            p = msg.performative
+            if p == P.STATUS_BEACON:
+                self._neighbour_status[msg.sender] = (msg.content.get("status"), self.now)
+            elif p == P.REJECT_PROPOSAL and self.state.get("status") == "Bidding":
+                self._bids.pop(msg.conversation_id, None)
+                if not self._bids:
+                    self.state["status"] = "Idle"
+                    self._bidding_deadline = None
+            elif p == P.HOSPITAL_INFORM:
+                self._hospital_offers.append({"sender": msg.sender, **msg.content})
+            elif p == P.ACCEPT_BED:
+                self._bed_request_until = None
+                h = self.model.agent(msg.sender)
+                if h is not None:
+                    self._target_hospital = msg.sender
+                    self.start_transport(h.location)
+            elif p in (P.REJECT_BED, P.COUNTER_OFFER):
+                self._bed_request_until = None
+                if p == P.COUNTER_OFFER and int(self.state.get("severity", 2)) >= 3:
+                    h = self.model.agent(msg.sender)
+                    if h is not None:
+                        self._target_hospital = msg.sender
+                        self.start_transport(h.location)
+                        continue
+                if self._hospital_offers:
+                    nxt = self._hospital_offers.pop(0)
+                    self._target_hospital = nxt["sender"]
+                    delay_pad = 2 * getattr(self.model.bus, "delay_steps", 0)
+                    self._bed_request_until = self.now + 4 + delay_pad
+                    self.send(
+                        P.BED_REQUEST,
+                        nxt["sender"],
+                        self.state.get("task_conversation") or self.id,
+                        {
+                            "incident_id": self.state.get("task") or self.id,
+                            "severity": int(self.state.get("severity", 2)),
+                            "specialty_needed": specialty_for(self.state.get("incident_type", "traffic")),
+                            "eta": round(self.model.city.travel_time(self.location, nxt["location"]), 2),
+                        },
+                    )
+                else:
+                    self._hospital_wait_until = self.now + 3
+
     def act(self, decisions):
-        self.handle_motion_messages(getattr(self, "_inbox", []))
+        if self.state.get("status") == "Failed":
+            return
+        inbox = getattr(self, "_inbox", [])
+        self.handle_motion_messages(inbox)
+        self._handle_hospital_and_beacon_messages(inbox)
 
         if not any(d["type"] == "ACCEPT_BATCH" for d in (decisions or [])):
             self.advance()
@@ -337,6 +480,7 @@ class AmbulanceAgent(MotionMixin, BaseAgent):
 
                 if self.state["status"] in ("Idle", "Returning"):
                     self.state["status"] = "Bidding"
+                    self._bidding_deadline = decision.get("deadline", self.now + 3) + 2
 
                 self.last_decision = (
                     f"Proposed to {decision['receiver']} "
@@ -355,5 +499,22 @@ class AmbulanceAgent(MotionMixin, BaseAgent):
                     f"Refused CFP from {decision['receiver']}: "
                     f"{decision['content']['reason']}"
                 )
+
+        if self._hospital_query_until is not None and self.now >= self._hospital_query_until:
+            self._hospital_query_until = None
+            self._request_best_hospital()
+
+        if self._hospital_wait_until is not None and self.now >= self._hospital_wait_until:
+            self._hospital_wait_until = None
+            self.choose_hospital()
+
+        if self._bed_request_until is not None and self.now >= self._bed_request_until and self.state.get("status") == "OnScene":
+            self._bed_request_until = None
+            self.choose_hospital()
+
+        if self.state.get("status") == "Bidding" and self._bidding_deadline is not None and self.now >= self._bidding_deadline:
+            self.state["status"] = "Idle"
+            self._bidding_deadline = None
+            self._bids.clear()
 
         self._send_status_beacon()

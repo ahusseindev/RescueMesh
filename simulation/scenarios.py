@@ -11,6 +11,8 @@ SCENARIOS = {
         **BASE,
         "ambulances": 2,
         "incident_rate_per_step": 0.39,
+        "severity_weights": [1, 1, 2, 6],
+        "bursts": [[20, 5]],
         "steps": 150,
         "events": [{"t": 30, "type": "ambulance_failure", "ambulance_id": "ambulance_0"}],
     },
