@@ -219,11 +219,11 @@ def test_two_units_resolve_only_after_all_victims_delivered():
 
 
 def test_silent_assigned_ambulance_triggers_new_cfp():
-    m, inc = assigned_incident()  # confirmed with eta 3 at step 3
+    m, inc = assigned_incident()  # confirmed with eta 3 at step ROUND_LENGTH
     rounds = len(cfps(m))
-    go(m, inc, 3 + 3 + SILENCE_STEPS - 1)  # still inside the silence allowance
+    go(m, inc, ROUND_LENGTH + 3 + SILENCE_STEPS - 1)  # still inside the silence allowance
     assert len(cfps(m)) == rounds and inc.state["status"] == "Assigned"
-    go(m, inc, 3 + 3 + SILENCE_STEPS)  # eta + 8 silent steps passed
+    go(m, inc, ROUND_LENGTH + 3 + SILENCE_STEPS)  # eta + 8 silent steps passed
     assert inc.state["assigned"] == [] and inc.state["round"] == 2
     assert len(cfps(m)) > rounds
 

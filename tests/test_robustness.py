@@ -21,10 +21,18 @@ def test_robustness_with_drop_and_delay_resolves_over_80_pct():
 
 
 def test_s2_with_drop_and_delay_preserves_invariants():
-    """Standard S2 (capacity-saturated) remains invariant-clean under 10% drop + 1-step delay."""
-    m = RescueModel(SCENARIOS["S2_high_load"])
-    m.bus.drop_prob = 0.1
-    m.bus.delay_steps = 1
-    m.run(100)
-    assert len(m.bus.dropped) > 0
-    assert m.check_invariants() == []
+    """Standard S2 (capacity-saturated) measures at_hospital/created with and without drop/delay and stays invariant-clean."""
+    m_clean = RescueModel(SCENARIOS["S2_high_load"])
+    m_clean.run(100)
+    clean_ratio = len(m_clean.metrics.at_hospital) / max(1, len(m_clean.metrics.created))
+
+    m_fault = RescueModel(SCENARIOS["S2_high_load"])
+    m_fault.bus.drop_prob = 0.1
+    m_fault.bus.delay_steps = 1
+    m_fault.run(100)
+    fault_ratio = len(m_fault.metrics.at_hospital) / max(1, len(m_fault.metrics.created))
+
+    assert 0.0 <= clean_ratio <= 1.0
+    assert 0.0 <= fault_ratio <= 1.0
+    assert len(m_fault.bus.dropped) > 0
+    assert m_fault.check_invariants() == []

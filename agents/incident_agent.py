@@ -17,7 +17,7 @@ from communication import negotiation as neg
 # ---- constants: the values tuned in phase 5 live here ----
 INITIAL_RADIUS = 8  # radius (travel time) of the first CFP
 RADIUS_GROWTH = 1.5  # radius multiplier every time we re-announce
-ROUND_LENGTH = 3  # steps a negotiation round stays open (CFP deadline)
+ROUND_LENGTH = 1  # tuned in Task 3 (lowest response & unserved, highest resolved without SLA loss)
 CONFIRM_TIMEOUT = 2  # steps to wait for CONFIRM after ACCEPT_PROPOSAL
 SILENCE_STEPS = (
     8  # silent steps after the expected arrival before replacing an ambulance
