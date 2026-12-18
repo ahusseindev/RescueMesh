@@ -22,9 +22,36 @@ def _summary(table):
     if not winners:
         return None
     w = winners[0]
-    return (f"{w.get('sender')} won: ETA {w.get('eta')}, "
+    etas = [r.get("eta") for r in table if r.get("eta") is not None]
+    best = " (best)" if etas and w.get("eta") == min(etas) else ""
+    return (f"{w.get('sender')} won: ETA {w.get('eta')}{best}, "
             f"equipment {w.get('equipment')}, score {w.get('score')}")
 
+_HOSPITAL_PERFS = ["HOSPITAL_INFORM", "BED_REQUEST", "ACCEPT_BED",
+                   "REJECT_BED", "COUNTER_OFFER", "HANDOVER"]
+
+
+def _field(m, key, default=""):
+    """Read a field from a dict or from a Message object."""
+    if isinstance(m, dict):
+        return m.get(key, default)
+    return getattr(m, key, default)
+
+
+def _hospital_rows(model, conversation):
+    rows = []
+    for m in model.messages(conversation_id=conversation):
+        p = _field(m, "performative")
+        perf = str(getattr(p, "value", p))
+        if perf in _HOSPITAL_PERFS:
+            rows.append({
+                "time": _field(m, "time", 0),
+                "performative": perf,
+                "from": _field(m, "sender"),
+                "to": _field(m, "receiver"),
+                "content": str(_field(m, "content", {}))[:120],
+            })
+    return rows
 
 def render(model):
     st.subheader("Why was this decision made?")
@@ -65,7 +92,12 @@ def render(model):
         with st.expander(f"Refusals ({len(refusals)})"):
             st.dataframe(pd.DataFrame(refusals), use_container_width=True,
                          hide_index=True)
-
+    hosp = _hospital_rows(model, chosen)
+    if hosp:
+        st.markdown("**Hospital responses**")
+        st.dataframe(pd.DataFrame(hosp), use_container_width=True,
+                     hide_index=True) 
+        
     with st.expander("Last decision of every agent"):
         for info in model.explanations():
             if not isinstance(info, dict):

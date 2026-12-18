@@ -8,7 +8,7 @@ import streamlit as st
 
 RESULTS_DIR = os.path.join("data", "results")
 SCENARIOS = ["S1", "S2", "S3", "S4", "S5", "S6"]
-SYSTEMS = ["RescueMesh", "Baseline"]
+SYSTEM_LABELS = {"multi_agent": "RescueMesh", "baseline": "Baseline"}
 
 
 def _fake_results():
@@ -31,13 +31,18 @@ def _fake_results():
 
 
 def _load_results():
-    """Return (dataframe, is_fake). Reads data/results/*.csv if present."""
-    files = glob.glob(os.path.join(RESULTS_DIR, "*.csv"))
+    """Return (dataframe, is_fake). Reads per-scenario CSVs written by
+    scripts/run_experiments.py (skips summary_stats.csv)."""
+    files = [f for f in glob.glob(os.path.join(RESULTS_DIR, "*.csv"))
+             if not f.endswith("summary_stats.csv")]
     if files:
         try:
             df = pd.concat([pd.read_csv(f) for f in files], ignore_index=True)
-            needed = {"scenario", "system", "avg_response_time", "sla_rate"}
+            if "model" in df.columns and "system" not in df.columns:
+                df = df.rename(columns={"model": "system"})
+            needed = {"scenario", "system", "avg_response_time"}
             if needed.issubset(df.columns):
+                df["system"] = df["system"].map(SYSTEM_LABELS).fillna(df["system"])
                 return df, False
         except Exception:
             pass
@@ -73,8 +78,9 @@ def render(model):
         st.warning("Demo data only. Real results will appear when "
                    "data/results/*.csv exists.")
 
-    summary = (df.groupby(["scenario", "system"])[
-        ["avg_response_time", "sla_rate"]].mean().round(2).reset_index())
+    cols = [c for c in ("avg_response_time", "sla_rate") if c in df.columns]
+    summary = (df.groupby(["scenario", "system"])[cols]
+               .mean().round(2).reset_index())
     st.dataframe(summary, use_container_width=True, hide_index=True)
 
     st.markdown("**Average response time per scenario**")
@@ -82,10 +88,13 @@ def render(model):
                           values="avg_response_time")
     st.bar_chart(pivot, stack=False)
 
-    st.markdown("**Critical SLA rate per scenario**")
-    pivot_sla = summary.pivot(index="scenario", columns="system",
-                              values="sla_rate")
-    st.bar_chart(pivot_sla, stack=False)
+    if "sla_rate" in summary.columns and summary["sla_rate"].notna().any():
+        st.markdown("**Critical SLA rate per scenario**")
+        pivot_sla = summary.pivot(index="scenario", columns="system",
+                                  values="sla_rate")
+        st.bar_chart(pivot_sla, stack=False)
+    else:
+        st.caption("SLA rate not available yet in the results files.")
 
     csv = summary.to_csv(index=False).encode("utf-8")
     st.download_button("Download summary CSV", csv,
