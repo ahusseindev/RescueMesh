@@ -6,6 +6,7 @@ States: Idle -> Bidding -> EnRoute -> OnScene -> Transporting -> AtHospital -> R
 import networkx as nx
 
 from .base_agent import BaseAgent
+from .ambulance_motion import MotionMixin
 from communication.message import Performative as P
 from communication import negotiation as neg
 from planning import routing
@@ -354,8 +355,5 @@ class AmbulanceAgent(MotionMixin, BaseAgent):
                     f"Refused CFP from {decision['receiver']}: "
                     f"{decision['content']['reason']}"
                 )
-
-        self._send_status_beacon()
-
 
         self._send_status_beacon()
