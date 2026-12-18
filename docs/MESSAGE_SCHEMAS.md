@@ -35,6 +35,7 @@ Generated from `communication/schemas.py` (run `python -m communication.schemas`
 |---|---|---|---|
 | `location` | int | yes | node of the incident |
 | `severity` | int | yes | 1..4 |
+| `incident_type` | str | no | optional: traffic | cardiac | burn | fracture |
 
 ## REJECT_PROPOSAL
 
@@ -118,7 +119,8 @@ Generated from `communication/schemas.py` (run `python -m communication.schemas`
 
 | field | type | required | meaning |
 |---|---|---|---|
-| `condition` | str | yes | e.g. critical_only |
+| `condition` | str | no | e.g. critical_only |
+| `reason` | str | no | optional alias for condition |
 | `hold_until` | int | no |  |
 
 ## HANDOVER

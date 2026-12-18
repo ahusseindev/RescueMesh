@@ -6,8 +6,13 @@ python -m venv .venv
 .venv\Scripts\activate
 pip install -r requirements.txt
 pytest
-streamlit run ui/app.py
 ```
+
+## Running the System
+- **Interactive UI (Streamlit):** `streamlit run ui/app.py` (see [docs/DEMO.md](docs/DEMO.md) and [docs/UI_DEMO.md](docs/UI_DEMO.md)).
+- **FastAPI Backend:** `uvicorn backend.main:app --reload` (endpoints documented in [docs/BACKEND.md](docs/BACKEND.md)).
+- **30-Seed Experiments & Ablation:** `python scripts/run_experiments.py --scenario all --seeds 30` (outputs to `data/results/` and [docs/results.md](docs/results.md)).
+- **Note on Simulation Engine:** `RescueModel` in `simulation/model.py` is a lightweight custom discrete-step simulation engine inspired by AgentPy's model/agent lifecycle (no external `agentpy` dependency required).
 
 ## Interfaces المتفق عليها (ممنوع تتغير بدون إعلام الكل)
 | الملف | اللي بيتثبت |
