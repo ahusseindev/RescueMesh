@@ -90,10 +90,10 @@ def main():
     msg_df = pd.DataFrame(msg_breakdown_rows).groupby("scenario", as_index=False).mean(numeric_only=True)
 
     fig_box = px.box(df, x="scenario", y="avg_response_time", color="system", title="Response Time (30 Seeds, NaN if 0 served)")
-    fig_box.write_html(os.path.join(out_dir, "response_box.html"))
+    fig_box.write_html(os.path.join(out_dir, "response_box.html"), include_plotlyjs="cdn")
     sla_df = df.groupby(["scenario", "system"], as_index=False)["critical_sla"].mean()
     fig_bar = px.bar(sla_df, x="scenario", y="critical_sla", color="system", barmode="group", title="Mean Critical SLA")
-    fig_bar.write_html(os.path.join(out_dir, "sla_bar.html"))
+    fig_bar.write_html(os.path.join(out_dir, "sla_bar.html"), include_plotlyjs="cdn")
 
     # Ablation (Preemption on S5, Replanning on S3)
     abl_rows = []
@@ -150,7 +150,7 @@ def main():
     rad_summary = rad_df.groupby(["scenario", "radius"], as_index=False).mean(numeric_only=True)
     fig_rad = px.line(rad_summary, x="radius", y="messages_per_incident", color="scenario", markers=True,
                       title="Mean Messages per Incident vs Broadcast Radius (30 Seeds)")
-    fig_rad.write_html(os.path.join(out_dir, "messages_vs_radius.html"))
+    fig_rad.write_html(os.path.join(out_dir, "messages_vs_radius.html"), include_plotlyjs="cdn")
 
     lines = [
         "# Experiment Results & Reproduction",
