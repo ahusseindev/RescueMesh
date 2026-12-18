@@ -23,6 +23,8 @@ _GROUPS = {
     "HANDOVER": ("Hospital", "🏥"),
 }
 
+# Preset names, same as the group labels in _GROUPS
+_PRESETS = ["All", "Contract Net", "Hospital", "Road", "Status"]
 
 def _get(msg, key, default=""):
     """Read a field from a dict or from a Message object."""
@@ -53,6 +55,17 @@ def _to_dataframe(messages):
         })
     return pd.DataFrame(rows)
 
+def apply_filters(df, preset="All", perfs=(), agents=(), convs=(), start=0):
+    """Pure filtering logic (no Streamlit), so it can be unit-tested."""
+    if preset != "All":
+        df = df[df["group"].str.contains(preset, regex=False)]
+    if perfs:
+        df = df[df["performative"].isin(perfs)]
+    if agents:
+        df = df[df["sender"].isin(agents) | df["receiver"].isin(agents)]
+    if convs:
+        df = df[df["conversation"].isin(convs)]
+    return df[df["time"] >= start]
 
 def render(model):
     messages = list(model.messages())
@@ -61,7 +74,8 @@ def render(model):
         return
 
     df = _to_dataframe(messages)
-
+    preset = st.radio("Preset", _PRESETS, horizontal=True, key="log_preset")
+    
     # ---- filters ----
     c1, c2, c3, c4 = st.columns(4)
     perfs = c1.multiselect(
@@ -73,13 +87,18 @@ def render(model):
     start = c4.number_input(
         "From step", min_value=0, value=0, step=1, key="log_start")
 
-    if perfs:
-        df = df[df["performative"].isin(perfs)]
-    if agents:
-        df = df[df["sender"].isin(agents) | df["receiver"].isin(agents)]
-    if convs:
-        df = df[df["conversation"].isin(convs)]
-    df = df[df["time"] >= start]
+    df = apply_filters(df, preset, perfs, agents, convs, start)
 
     st.caption(f"Showing {len(df)} of {len(messages)} messages")
     st.dataframe(df, use_container_width=True, hide_index=True)
+
+
+
+
+    st.download_button(
+        "Download log CSV",
+        df.to_csv(index=False).encode("utf-8"),
+        file_name="message_log.csv",
+        mime="text/csv",
+        key="log_csv",
+    )
