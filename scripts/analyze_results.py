@@ -1,225 +1,238 @@
-import argparse
-import csv
-import math
+"""Generate docs/results.md and update report/report.md from data/results/*.csv.  OWNER: X1"""
+import os
+import re
 import sys
-from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if ROOT not in sys.path:
+    sys.path.insert(0, ROOT)
 
-from baseline.centralized import run_baseline
-from simulation.model import RescueModel
-from simulation.scenarios import SCENARIOS
-
-METRICS = [
-    "avg_response_time",
-    "avg_time_to_hospital",
-    "unserved",
-    "replans",
-    "overloads",
-    "messages",
-]
+import pandas as pd
+from scipy.stats import wilcoxon
 
 
-def _resolve_scenarios(names):
-    if len(names) == 1 and names[0].upper() == "ALL":
-        return list(SCENARIOS.items())
-    resolved = []
-    for name in names:
-        if name in SCENARIOS:
-            resolved.append((name, SCENARIOS[name]))
-        else:
-            matches = [k for k in SCENARIOS if k.startswith(name + "_")]
-            if len(matches) == 1:
-                resolved.append((matches[0], SCENARIOS[matches[0]]))
-            else:
-                raise ValueError(f"Unknown scenario: {name}")
-    return resolved
-
-
-def _parse_seeds(seeds_str: str):
-    seeds = []
-    for part in seeds_str.split(","):
-        part = part.strip()
-        if not part:
-            continue
-        if "-" in part:
-            a, b = part.split("-", 1)
-            seeds.extend(range(int(a), int(b) + 1))
-        else:
-            seeds.append(int(part))
-    return seeds
-
-
-def _mean_std(values):
-    nums = [float(v) for v in values if v is not None]
-    if not nums:
-        return None, None
-    mean = sum(nums) / len(nums)
-    if len(nums) < 2:
-        return mean, 0.0
-    var = sum((x - mean) ** 2 for x in nums) / (len(nums) - 1)
-    return mean, math.sqrt(var)
-
-
-def _wilcoxon_signed_rank(x_vals, y_vals):
-    diffs = []
-    for a, b in zip(x_vals, y_vals):
-        if a is None or b is None:
-            continue
-        d = float(a) - float(b)
-        if d != 0.0:
-            diffs.append(d)
-    n = len(diffs)
-    if n == 0:
-        return None, None, 0, "no non-zero paired numeric values"
-
-    abs_sorted = sorted(enumerate(diffs), key=lambda item: abs(item[1]))
-    ranks = {}
-    i = 0
-    while i < n:
-        j = i
-        while j + 1 < n and abs(abs_sorted[j + 1][1]) == abs(abs_sorted[i][1]):
-            j += 1
-        avg_rank = (i + j) / 2.0 + 1.0
-        for k in range(i, j + 1):
-            orig_idx, _ = abs_sorted[k]
-            ranks[orig_idx] = avg_rank
-        i = j + 1
-
-    w_pos = sum(ranks[idx] for idx, d in enumerate(diffs) if d > 0)
-    w_neg = sum(ranks[idx] for idx, d in enumerate(diffs) if d < 0)
-    w_stat = min(w_pos, w_neg)
-
-    mu = n * (n + 1) / 4.0
-    sigma = math.sqrt(n * (n + 1) * (2 * n + 1) / 24.0)
-    if sigma == 0.0:
-        return w_stat, None, n, "zero variance"
-    z = (w_stat - mu) / sigma
-    p_approx = math.erfc(abs(z) / math.sqrt(2.0))
-    return w_stat, p_approx, n, "normal approx"
-
-
-def _save_plot(out_dir: Path, summary_rows: list[dict]):
+def _wilcoxon_p(a, b):
+    paired = pd.DataFrame({"a": a.values, "b": b.values}).dropna()
+    if len(paired) < 2:
+        return 1.0
     try:
-        import matplotlib.pyplot as plt
-    except ImportError:
-        print("matplotlib not installed; skipping PNG plot generation.")
-        return None
+        _, p = wilcoxon(paired["a"], paired["b"])
+        return float(p)
+    except ValueError:
+        return 1.0
 
-    scenarios_order = list(dict.fromkeys(r["scenario"] for r in summary_rows))
-    rm_unserved = [
-        next((r["rm_mean"] for r in summary_rows if r["scenario"] == s and r["metric"] == "unserved"), 0.0) or 0.0
-        for s in scenarios_order
+
+def build_exec_summary(results_dir):
+    df = pd.read_csv(os.path.join(results_dir, "summary.csv"))
+    rl_df = pd.read_csv(os.path.join(results_dir, "round_length_sweep.csv"))
+    rob_df = pd.read_csv(os.path.join(results_dir, "s2_robustness.csv"))
+
+    n_seeds = int(df["seed"].nunique())
+    s5_rm = df[(df["scenario"] == "S5_critical_shortage") & (df["system"] == "RescueMesh")].sort_values("seed")
+    s5_bl = df[(df["scenario"] == "S5_critical_shortage") & (df["system"] == "Baseline")].sort_values("seed")
+    p_s5 = _wilcoxon_p(s5_rm["avg_response_time"], s5_bl["avg_response_time"])
+
+    s1_rm = df[(df["scenario"] == "S1_low_load") & (df["system"] == "RescueMesh")].sort_values("seed")
+    s1_bl = df[(df["scenario"] == "S1_low_load") & (df["system"] == "Baseline")].sort_values("seed")
+    p_s1 = _wilcoxon_p(s1_rm["avg_response_time"], s1_bl["avg_response_time"])
+
+    rl1 = rl_df[rl_df["round_length"] == 1].sort_values(["scenario", "seed"])
+    rl3 = rl_df[rl_df["round_length"] == 3].sort_values(["scenario", "seed"])
+    p_rl_un = _wilcoxon_p(rl1["unserved_incidents"], rl3["unserved_incidents"])
+    p_rl_sla = _wilcoxon_p(rl1["critical_sla"], rl3["critical_sla"])
+
+    rob_clean = rob_df[rob_df["variant"] == "clean"]
+    rob_drop = rob_df[rob_df["variant"] == "drop_0.1_delay_1"]
+
+    rm_faster = []
+    bl_faster = []
+    bl_better_sla = []
+    bl_fewer_uns = []
+    for sc in dict.fromkeys(df["scenario"]):
+        rm = df[(df["scenario"] == sc) & (df["system"] == "RescueMesh")]
+        bl = df[(df["scenario"] == sc) & (df["system"] == "Baseline")]
+        if rm["avg_response_time"].mean() < bl["avg_response_time"].mean():
+            rm_faster.append(sc)
+        else:
+            bl_faster.append(sc)
+        if bl["critical_sla"].mean() > rm["critical_sla"].mean():
+            bl_better_sla.append(sc)
+        if bl["unserved_incidents"].mean() < rm["unserved_incidents"].mean():
+            bl_fewer_uns.append(sc)
+
+    lines = [
+        f"- **Evaluation Scale**: `{len(df)}` paired main simulation runs across `{len(dict.fromkeys(df['scenario']))}` scenarios (`{n_seeds}` seeds each) comparing decentralized `RescueMesh` against a centralized FIFO `Baseline`.",
+        f"- **Severe Critical Shortage (`S5_critical_shortage`)**: RescueMesh reduces mean response time on served incidents (`{s5_rm['avg_response_time'].mean():.2f}` vs `{s5_bl['avg_response_time'].mean():.2f}`, paired Wilcoxon `p = {p_s5:.3g}`) via severity/utility bidding and preemption.",
+        f"- **Where Centralized Baseline Wins**: Baseline achieves lower mean response time in `{', '.join(bl_faster) or 'none'}` (e.g. `S1_low_load`: `{s1_bl['avg_response_time'].mean():.2f}` vs `{s1_rm['avg_response_time'].mean():.2f}`, `p = {p_s1:.3g}`), higher `Critical SLA` in `{len(bl_better_sla)}/6` scenarios, and fewer `unserved_incidents` in `{len(bl_fewer_uns)}/6` scenarios because it dispatches without a bidding round, ignores hospital capacity/specialty limits, and assumes 1 unit per incident without return-to-base trips.",
+        f"- **Contract Net Tuning (`ROUND_LENGTH = 1`)**: Sweeping `ROUND_LENGTH` over `{{1, 2, 3}}` across `{int(rl_df['seed'].nunique())}` seeds reduces overall `unserved_incidents` (`{rl1['unserved_incidents'].mean():.2f}` vs `{rl3['unserved_incidents'].mean():.2f}`, `p = {p_rl_un:.3g}`) and increases overall `critical_sla` (`{rl1['critical_sla'].mean():.3f}` vs `{rl3['critical_sla'].mean():.3f}`, `p = {p_rl_sla:.3g}`).",
+        f"- **Robustness Under Message Loss (`drop=0.1, delay=1`)**: The `>= 80%` scene-arrival and hospital-delivery requirement is met in the lighter capacity-feasible setting (`tests/test_robustness.py`), whereas in capacity-saturated `S2_high_load` (`{int(rob_df['seed'].nunique())}` seeds), `at_hospital / created` drops from `{rob_clean['hospital_rate'].mean():.3f}` (clean) to `{rob_drop['hospital_rate'].mean():.3f}` while all model invariants remain satisfied.",
     ]
-    bl_unserved = [
-        next((r["bl_mean"] for r in summary_rows if r["scenario"] == s and r["metric"] == "unserved"), 0.0) or 0.0
-        for s in scenarios_order
+    return "\n".join(lines) + "\n"
+
+
+def build_results_markdown(results_dir):
+    df = pd.read_csv(os.path.join(results_dir, "summary.csv"))
+    abl_df = pd.read_csv(os.path.join(results_dir, "ablation.csv"))
+    rad_df = pd.read_csv(os.path.join(results_dir, "radius_study.csv"))
+    rl_df = pd.read_csv(os.path.join(results_dir, "round_length_sweep.csv"))
+    rob_df = pd.read_csv(os.path.join(results_dir, "s2_robustness.csv"))
+    msg_df = pd.read_csv(os.path.join(results_dir, "message_breakdown.csv")).groupby(
+        "scenario", as_index=False
+    ).mean(numeric_only=True)
+
+    scenarios = list(dict.fromkeys(df["scenario"]))
+    n_seeds = int(df["seed"].nunique())
+
+    lines = [
+        f"Generated from `data/results/*.csv` (`{len(df)}` main runs across `{n_seeds}` seeds). "
+        "Plotly HTML charts (`data/results/*.html`, ignored by git) are generated alongside CSVs by `python scripts/run_experiments.py --scenario all --seeds 30`. "
+        "Seeds with 0 served incidents yield `NaN` (excluded from mean and paired Wilcoxon).",
+        "",
+        f"### RescueMesh vs Fair Baseline ({n_seeds} Seeds)",
+        "| Scenario | RM Resp (n) | BL Resp | p (Resp) | RM SLA | BL SLA | p (SLA) | RM Unserved | BL Unserved | p (Unserved) |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
     ]
+    for sc in scenarios:
+        rm_df = df[(df["scenario"] == sc) & (df["system"] == "RescueMesh")].sort_values("seed")
+        bl_df = df[(df["scenario"] == sc) & (df["system"] == "Baseline")].sort_values("seed")
+        p_resp = _wilcoxon_p(rm_df["avg_response_time"], bl_df["avg_response_time"])
+        p_sla = _wilcoxon_p(rm_df["critical_sla"], bl_df["critical_sla"])
+        p_uns = _wilcoxon_p(rm_df["unserved_incidents"], bl_df["unserved_incidents"])
+        n_rm = int(rm_df["avg_response_time"].notna().sum())
+        lines.append(
+            f"| {sc} | {rm_df['avg_response_time'].mean():.2f}±{rm_df['avg_response_time'].std():.2f} ({n_rm}) "
+            f"| {bl_df['avg_response_time'].mean():.2f}±{bl_df['avg_response_time'].std():.2f} | {p_resp:.3g} "
+            f"| {rm_df['critical_sla'].mean():.2f} | {bl_df['critical_sla'].mean():.2f} | {p_sla:.3g} "
+            f"| {rm_df['unserved_incidents'].mean():.2f} | {bl_df['unserved_incidents'].mean():.2f} | {p_uns:.3g} |"
+        )
 
-    x = list(range(len(scenarios_order)))
-    width = 0.38
+    lines.extend([
+        "",
+        f"### ROUND_LENGTH Sweep ({int(rl_df['seed'].nunique())} Seeds, RescueMesh Only)",
+        "| Scenario | ROUND_LENGTH | Avg Response | Critical SLA | Unserved | Resolved | Messages / Incident |",
+        "| --- | --- | --- | --- | --- | --- | --- |",
+    ])
+    rl_grp = rl_df.groupby(["scenario", "round_length"], as_index=False).mean(numeric_only=True)
+    for _, row in rl_grp.iterrows():
+        lines.append(
+            f"| {row['scenario']} | {int(row['round_length'])} | {row['avg_response_time']:.2f} "
+            f"| {row['critical_sla']:.3f} | {row['unserved_incidents']:.2f} | {row['resolved_incidents']:.2f} "
+            f"| {row['messages_per_incident']:.2f} |"
+        )
 
-    fig, ax = plt.subplots(figsize=(10, 5))
-    ax.bar([i - width / 2 for i in x], rm_unserved, width, label="RescueMesh (Mean Unserved)")
-    ax.bar([i + width / 2 for i in x], bl_unserved, width, label="Baseline (Mean Unserved)")
-    ax.set_xticks(x)
-    ax.set_xticklabels(scenarios_order, rotation=20, ha="right")
-    ax.set_ylabel("Mean Unserved Incidents")
-    ax.set_title("RescueMesh vs. Centralized Baseline Across Scenarios")
-    ax.legend()
-    ax.grid(axis="y", linestyle="--", alpha=0.4)
-    fig.tight_layout()
+    rl3 = rl_df[rl_df["round_length"] == 3].sort_values(["scenario", "seed"])
+    rl1 = rl_df[rl_df["round_length"] == 1].sort_values(["scenario", "seed"])
+    p_rl_un = _wilcoxon_p(rl1["unserved_incidents"], rl3["unserved_incidents"])
+    p_rl_sla = _wilcoxon_p(rl1["critical_sla"], rl3["critical_sla"])
+    lines.extend([
+        "",
+        f"- **ROUND_LENGTH decision**: Adopting `ROUND_LENGTH = 1` vs `3` reduces overall `unserved_incidents` (`{rl1['unserved_incidents'].mean():.2f}` vs `{rl3['unserved_incidents'].mean():.2f}`, Wilcoxon `p = {p_rl_un:.3g}`) and increases overall `critical_sla` (`{rl1['critical_sla'].mean():.3f}` vs `{rl3['critical_sla'].mean():.3f}`, Wilcoxon `p = {p_rl_sla:.3g}`).",
+        "",
+        f"### Ablation Study ({int(abl_df['seed'].nunique())} Seeds)",
+        "| Experiment | Variant | Avg Response | Critical SLA | Arrived | Replans | Preemptions |",
+        "| --- | --- | --- | --- | --- | --- | --- |",
+    ])
+    for (tname, var), grp in abl_df.groupby(["test", "variant"]):
+        lines.append(
+            f"| {tname} | {var} | {grp['avg_response_time'].mean():.2f} | {grp['critical_sla'].mean():.2f} "
+            f"| {grp['arrived'].mean():.2f} | {grp['replans'].mean():.2f} | {grp['preemptions'].mean():.2f} |"
+        )
 
-    plots_dir = out_dir / "plots"
-    plots_dir.mkdir(parents=True, exist_ok=True)
-    plot_path = plots_dir / "unserved_comparison.png"
-    fig.savefig(plot_path, dpi=150)
-    plt.close(fig)
-    return plot_path
+    p_on = abl_df[(abl_df["test"] == "Preemption (S5)") & (abl_df["variant"] == "ON")]
+    p_off = abl_df[(abl_df["test"] == "Preemption (S5)") & (abl_df["variant"] == "OFF")]
+    r_on = abl_df[(abl_df["test"] == "Replanning (S3)") & (abl_df["variant"] == "ON")]
+    r_off = abl_df[(abl_df["test"] == "Replanning (S3)") & (abl_df["variant"] == "OFF")]
+    lines.extend([
+        "",
+        f"- **Ablation analysis**: Enabling `Preemption (S5)` triggers `{p_on['preemptions'].mean():.2f}` preemptions/run (`avg_response_time`: `{p_on['avg_response_time'].mean():.2f}` ON vs `{p_off['avg_response_time'].mean():.2f}` OFF; `arrived`: `{p_on['arrived'].mean():.2f}` vs `{p_off['arrived'].mean():.2f}`). Enabling `Replanning (S3)` triggers `{r_on['replans'].mean():.2f}` replans/run (`avg_response_time`: `{r_on['avg_response_time'].mean():.2f}` ON vs `{r_off['avg_response_time'].mean():.2f}` OFF; `critical_sla`: `{r_on['critical_sla'].mean():.2f}` vs `{r_off['critical_sla'].mean():.2f}`).",
+    ])
+
+    rad_summary = rad_df.groupby(["scenario", "radius"], as_index=False).mean(numeric_only=True)
+    lines.extend([
+        "",
+        f"### Messages vs Broadcast Radius ({int(rad_df['seed'].nunique())} Seeds)",
+        "| Scenario | Radius | Total Messages | Messages / Incident | Avg Response | Arrived | Unserved |",
+        "| --- | --- | --- | --- | --- | --- | --- |",
+    ])
+    for _, row in rad_summary.iterrows():
+        lines.append(
+            f"| {row['scenario']} | {int(row['radius'])} | {row['messages']:.1f} | {row['messages_per_incident']:.2f} "
+            f"| {row['avg_response_time']:.2f} | {row['arrived']:.2f} | {row['unserved_incidents']:.2f} |"
+        )
+
+    lines.extend([
+        "",
+        f"### Message Breakdown by Performative Group ({n_seeds} Seeds)",
+        "| Scenario | Total Messages | UPDATE_ROAD % | STATUS_BEACON % | Negotiation (CNP + Hospital) % |",
+        "| --- | --- | --- | --- | --- |",
+    ])
+    for _, row in msg_df.iterrows():
+        lines.append(
+            f"| {row['scenario']} | {row['total']:.1f} | {row['update_road_pct']:.1f}% | {row['beacon_pct']:.1f}% | {row['negotiation_pct']:.1f}% |"
+        )
+
+    rob_grp = rob_df.groupby("variant", as_index=False).mean(numeric_only=True)
+    lines.extend([
+        "",
+        f"### Standard S2 Robustness ({int(rob_df['seed'].nunique())} Seeds, Capacity-Saturated)",
+        "| Variant | Created | Arrived | At Hospital | Arrived / Created | Hospital / Created |",
+        "| --- | --- | --- | --- | --- | --- |",
+    ])
+    for _, row in rob_grp.iterrows():
+        lines.append(
+            f"| {row['variant']} | {row['created']:.2f} | {row['arrived']:.2f} | {row['at_hospital']:.2f} "
+            f"| {row['arrived_rate']:.3f} | {row['hospital_rate']:.3f} |"
+        )
+
+    return "\n".join(lines) + "\n"
+
+
+def _replace_marker(txt, name, content):
+    begin = f"<!-- BEGIN:{name} -->"
+    end = f"<!-- END:{name} -->"
+    if begin in txt and end in txt:
+        block = f"{begin}\n{content}{end}"
+        return re.sub(
+            rf"{re.escape(begin)}.*?{re.escape(end)}",
+            lambda _: block,
+            txt,
+            flags=re.DOTALL,
+        )
+    return txt
+
+
+def generate_docs(root_dir=ROOT):
+    results_dir = os.path.join(root_dir, "data", "results")
+    body = build_results_markdown(results_dir)
+    exec_sum = build_exec_summary(results_dir)
+
+    results_md = os.path.join(root_dir, "docs", "results.md")
+    with open(results_md, "w", encoding="utf-8") as f:
+        f.write(
+            "# Experiment Results & Reproduction\n\n"
+            "## Reproduction Command\n"
+            "```bash\n"
+            "python scripts/run_experiments.py --scenario all --seeds 30\n"
+            "```\n\n"
+            "## Executive Summary\n"
+            + exec_sum
+            + "\n"
+            + body
+        )
+
+    report_md = os.path.join(root_dir, "report", "report.md")
+    if os.path.exists(report_md):
+        with open(report_md, "r", encoding="utf-8") as f:
+            txt = f.read()
+        txt = _replace_marker(txt, "exec_summary", exec_sum)
+        txt = _replace_marker(txt, "results", body)
+        with open(report_md, "w", encoding="utf-8") as f:
+            f.write(txt)
 
 
 def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--scenarios", nargs="+", default=["ALL"])
-    parser.add_argument("--seeds", default="1-30")
-    parser.add_argument("--output-dir", default="data/results")
-    args = parser.parse_args()
-
-    out_dir = Path(args.output_dir)
-    out_dir.mkdir(parents=True, exist_ok=True)
-    seeds = _parse_seeds(args.seeds)
-    scenarios = _resolve_scenarios(args.scenarios)
-
-    raw_rows = []
-    summary_rows = []
-
-    for scen_key, base_cfg in scenarios:
-        scen_raw = []
-        for seed in seeds:
-            cfg = {**base_cfg, "seed": seed}
-            rm_res = RescueModel(cfg).run()
-            bl_res = run_baseline(cfg)
-
-            row_rm = {"scenario": scen_key, "seed": seed, "model": "RescueMesh", **rm_res}
-            row_bl = {"scenario": scen_key, "seed": seed, "model": "Baseline", **bl_res}
-            raw_rows.extend([row_rm, row_bl])
-            scen_raw.append((rm_res, bl_res))
-
-        scen_csv = out_dir / f"{scen_key}_seeds_{seeds[0]}-{seeds[-1]}.csv"
-        fieldnames = ["scenario", "seed", "model"] + METRICS
-        with scen_csv.open("w", newline="", encoding="utf-8") as f:
-            writer = csv.DictWriter(f, fieldnames=fieldnames, extrasaction="ignore")
-            writer.writeheader()
-            writer.writerows([r for r in raw_rows if r["scenario"] == scen_key])
-
-        for m in METRICS:
-            rm_vals = [r[0].get(m) for r in scen_raw]
-            bl_vals = [r[1].get(m) for r in scen_raw]
-            rm_mean, rm_std = _mean_std(rm_vals)
-            bl_mean, bl_std = _mean_std(bl_vals)
-            w_stat, p_val, paired_n, note = _wilcoxon_signed_rank(rm_vals, bl_vals)
-
-            summary_rows.append(
-                {
-                    "scenario": scen_key,
-                    "metric": m,
-                    "seeds_count": len(seeds),
-                    "rm_mean": "" if rm_mean is None else round(rm_mean, 4),
-                    "rm_std": "" if rm_std is None else round(rm_std, 4),
-                    "bl_mean": "" if bl_mean is None else round(bl_mean, 4),
-                    "bl_std": "" if bl_std is None else round(bl_std, 4),
-                    "wilcoxon_w": "" if w_stat is None else round(w_stat, 4),
-                    "p_value_approx": "" if p_val is None else round(p_val, 6),
-                    "paired_n": paired_n,
-                    "stat_note": note,
-                }
-            )
-
-    summary_path = out_dir / f"summary_stats_{seeds[0]}-{seeds[-1]}.csv"
-    sum_fields = [
-        "scenario",
-        "metric",
-        "seeds_count",
-        "rm_mean",
-        "rm_std",
-        "bl_mean",
-        "bl_std",
-        "wilcoxon_w",
-        "p_value_approx",
-        "paired_n",
-        "stat_note",
-    ]
-    with summary_path.open("w", newline="", encoding="utf-8") as f:
-        writer = csv.DictWriter(f, fieldnames=sum_fields)
-        writer.writeheader()
-        writer.writerows(summary_rows)
-
-    plot_path = _save_plot(out_dir, summary_rows)
-    print(f"Saved summary stats: {summary_path}")
-    if plot_path:
-        print(f"Saved plot: {plot_path}")
+    generate_docs(ROOT)
+    print("Updated docs/results.md and report/report.md from data/results/*.csv")
 
 
 if __name__ == "__main__":

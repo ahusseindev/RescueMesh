@@ -1,89 +1,49 @@
 # RescueMesh — Autonomous Multi-Agent Emergency Response
 
-## Setup
+Decentralized multi-agent simulation for urban emergency dispatch combining FIPA-ACL Contract Net negotiation, A* routing (`networkx.astar_path`), dynamic road-closure replanning, and hospital bed/specialty coordination.
+
+> **Simulation Engine Note:** `RescueModel` (`simulation/model.py`) is a lightweight custom discrete-step simulation engine inspired by AgentPy's model/agent lifecycle (no external `agentpy` dependency required).
+
+## Quick Setup (2 Commands After Clone)
 ```bash
-python -m venv .venv 
-.venv\Scripts\activate
-pip install -r requirements.txt
-pytest
+python -m venv .venv && .venv\Scripts\activate
+pip install -r requirements.txt && python -m pytest -q
 ```
+*(On Linux/macOS use `source .venv/bin/activate`.)*
 
-## Running the System
-- **Interactive UI (Streamlit):** `streamlit run ui/app.py` (see [docs/DEMO.md](docs/DEMO.md) and [docs/UI_DEMO.md](docs/UI_DEMO.md)).
-- **FastAPI Backend:** `uvicorn backend.main:app --reload` (endpoints documented in [docs/BACKEND.md](docs/BACKEND.md)).
-- **30-Seed Experiments & Ablation:** `python scripts/run_experiments.py --scenario all --seeds 30` (outputs to `data/results/` and [docs/results.md](docs/results.md)).
-- **Note on Simulation Engine:** `RescueModel` in `simulation/model.py` is a lightweight custom discrete-step simulation engine inspired by AgentPy's model/agent lifecycle (no external `agentpy` dependency required).
+## Project Structure
+- `agents/` — `BaseAgent`, `IncidentAgent` (Contract Net initiator), `AmbulanceAgent` + `MotionMixin` (utility bidding, `resolve_double_award`, `order_by_urgency`, A* movement), `HospitalAgent` (bed reservation & specialty matching), `TrafficAgent` (congestion, closures, on-route-first `UPDATE_ROAD`).
+- `communication/` — FIPA-ACL `Message`, `MessageBus` (radius broadcast, `drop_prob`/`delay_steps`), strict `schemas.py`, utility & preemption rules (`negotiation.py`).
+- `environment/` — Connected `CityGraph` grid (`travel_time`, `close_edge`, `open_edge`) and deterministic `IncidentGenerator`.
+- `planning/` — True A* shortest-path & rerouting (`nx.astar_path` with Euclidean heuristic).
+- `simulation/` — `RescueModel` lifecycle/invariants (`model.py`), metrics hooks (`metrics.py`), scenarios `S1`–`S6` (`scenarios.py`).
+- `baseline/` — Centralized FIFO benchmark dispatcher (`centralized.py`).
+- `backend/` — FastAPI endpoints (`main.py`) + WAL-mode SQLite persistence (`database.py`).
+- `ui/` — 5-tab Streamlit + Plotly dashboard (`app.py`: Map, Log, Explain, Report, Results).
+- `scripts/` — Experiment runner (`run_experiments.py`) and CSV-driven doc generator (`analyze_results.py`).
+- `tools/` & `tests/` — Log protocol checker (`tools/log_report.py`) and full unit/integration/backend/robustness test suite.
+- `report/` & `docs/` — Final technical report ([report/report.md](report/report.md)), reproducible experiment tables ([docs/results.md](docs/results.md)), and walkthroughs ([docs/DEMO.md](docs/DEMO.md), [docs/BACKEND.md](docs/BACKEND.md)).
 
-## Interfaces المتفق عليها (ممنوع تتغير بدون إعلام الكل)
-| الملف | اللي بيتثبت |
-|---|---|
-| `communication/message.py` | `Message` + قائمة `Performative` |
-| `communication/bus.py` | `send / broadcast / read_inbox / register` |
-| `agents/base_agent.py` | `perceive / reason / decide / act / send / explain` |
-| `environment/city_graph.py` | `travel_time / shortest_path / set_weight / close_edge / open_edge` |
-| `communication/negotiation.py` | دوال Utility / AwardScore / HospitalScore / Preemption |
-| `simulation/metrics.py` | `on_*` hooks (الوكلاء بينادوها، مش بيحسبوا metrics بنفسهم) |
-| Report dict | `{location, type, severity(1-4), victims}` |
-
-## Ownership
-| المحور | الملفات | عدد |
-|---|---|---|
-| Core & Architecture | `agents/base_agent.py`, `simulation/model.py`, `backend/*` | 2 |
-| Environment & Traffic | `environment/*`, `agents/traffic_agent.py` | 2 |
-| Incident Agent | `agents/incident_agent.py` | 1 |
-| Ambulance Agent | `agents/ambulance_agent.py`, `planning/routing.py` | 2 |
-| Hospital Agent | `agents/hospital_agent.py` | 1 |
-| Communication & Negotiation | `communication/*` | 1 |
-| UI | `ui/app.py` | 2 |
-| Experiments & Report | `simulation/scenarios.py`, `simulation/metrics.py`, `baseline/*` | 1 |
-
-## Git workflow
-- `main` محمي: ممنوع push مباشر. كل حد يشتغل على branch: `feature/<axis>-<name>`.
-- Pull Request + مراجعة واحدة على الأقل قبل الدمج.
-- كل حد يكتب unit tests لجزئه في `tests/`.
-- تعديل أي Interface = Issue الأول وإعلام الكل.
-
-## ترتيب البناء (من الدوكيومنت)
-1. الأساس: BaseAgent + Bus + CityGraph (موجودين كـ skeleton)
-2. الوكلاء الأربعة
-3. Contract Net + Replanning + تفاوض المستشفيات
-4. الواجهة  5. التجارب  6. التقرير
-
----
-## Wave 0 (DONE) - ما اتعمل قبل توزيع التاسكات
-- `communication/schemas.py`: حقول `content` لكل Performative. الـ Bus بيرفض أي رسالة غلط (`bus.strict`). الجدول في `docs/MESSAGE_SCHEMAS.md`.
-- `CityGraph`: مدينة grid متصلة دايمًا + `eta_norm`, `nodes_within`, `nodes_data`, `edges_data`.
-- `RescueModel` READ API للـ UI: `snapshot()`, `messages(...)`, `explanations()`, `agent(id)`, `due_events()`.
-- الوكلاء بيعدوا `agent.last_decision` (نص بسيط) لشاشة Decision Explanation.
-- `tests/stubs.py`: `make_model`, `fake_cfp`, `fake_propose` علشان كل واحد يختبر وكيله لوحده.
-
-### قواعد الشغل
-1. الـ UI يقرأ من `model.snapshot()` و`model.messages()` بس، ما يدخلش جوه الوكلاء.
-2. أي رسالة تتبعت لازم تطابق `schemas.py`. محتاج حقل جديد؟ افتح Issue وعدّل الـ schema في نفس الـ PR.
-3. الوكلاء يحدّثوا `self.state["status"]` وباقي حقول الـ snapshot (ambulance: status/task/route/eta - hospital: free/reserved/occupied/congestion - incident: status).
-4. الـ Metrics تتسجل عن طريق `model.metrics.on_*` بس.
-5. `pytest` لازم يعدي قبل أي PR.
-
----
-## تشغيل الـ UI (Running the UI)
-
+## Reproducing Experiments & Charts
+Run all 6 scenarios × 30 seeds, ablation, radius study, `ROUND_LENGTH` sweep, and S2 robustness in one command:
 ```bash
-.venv\Scripts\activate
-streamlit run ui/app.py
+python scripts/run_experiments.py --scenario all --seeds 30
 ```
+This writes CSVs to `data/results/*.csv`, generates interactive Plotly HTML charts in `data/results/*.html` (git-ignored to keep repository size small), and automatically updates [docs/results.md](docs/results.md) and the results sections in [report/report.md](report/report.md) via `scripts/analyze_results.py`.
 
-**الشريط الجانبي (Sidebar):**
-| العنصر | وظيفته |
-|---|---|
-| Scenario / Reset | اختيار السيناريو (S1 إلى S6) وإعادة بدء المحاكاة |
-| Step | تقدّم خطوة واحدة |
-| Run N steps + Speed | تشغيل N خطوة مع تأخير قابل للضبط بين كل خطوة |
-| Events | إغلاق طريق / رفع زحام (بيشتغل تلقائيًا أول ما يتضاف `model.inject_event`) |
-| Replay | slider للرجوع لأي خطوة قديمة |
-| Use fake data | اختبار الخريطة ببيانات وهمية من `ui/fake_data.py` من غير الـ model |
+## Running the UI & Backend
+- **Interactive UI (Streamlit):**
+  ```bash
+  streamlit run ui/app.py
+  ```
+- **FastAPI Backend:**
+  ```bash
+  uvicorn backend.main:app --reload
+  ```
+  See [docs/DEMO.md](docs/DEMO.md) for the live demo script and [docs/BACKEND.md](docs/BACKEND.md) for API endpoints.
 
-**التابات:**
-- **Map**: شريط KPIs، خريطة حية (الطرق بلون الزحام، المقفول رمادي متقطع، المستشفيات صليب، الحوادث نجوم بحجم الخطورة، الإسعاف مثلثات بلون الحالة)، وجدول الإسعاف.
-- **Log / Explain / Report / Results**: مسؤولية U2.
-
-**ملفات الـ UI:** `app.py` و`map_view.py` و`controls_view.py` و`fake_data.py` (U1)، و`log_view.py` و`explain_view.py` و`report_form.py` و`results_view.py` (U2). الـ UI بيقرأ من `snapshot()` و`messages()` و`explanations()` بس.
+## Documentation Links
+- [Final Technical Report](report/report.md)
+- [Experiment Results & Statistical Tables](docs/results.md)
+- [Demo Walkthrough](docs/DEMO.md)
+- [FIPA-ACL Message Schemas](docs/MESSAGE_SCHEMAS.md) & [Protocol Flows](docs/FLOWS.md)
