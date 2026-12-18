@@ -63,6 +63,7 @@ class IncidentAgent(BaseAgent):
         super().__init__(agent_id, model)
         self.report = report  # {location,type,severity,victims}
         severity = classify_severity(report)
+        report["severity"] = severity
         self.state.update(
             status="New",
             created=model.time,
@@ -249,6 +250,11 @@ class IncidentAgent(BaseAgent):
 
     def act(self, decision):
         s = self.state
+        if s["stage"] != "resolved":
+            s["urgency"] = neg.urgency(
+                s["severity"],
+                self.now - s["created"]
+            )
         if decision == "announce":
             self._announce()
         elif decision == "retry":

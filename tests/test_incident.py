@@ -63,6 +63,14 @@ def test_classify_severity():
     assert classify_severity({"severity": 4, "victims": 5}) == 4  # never above 4
     assert classify_severity({}) == 1  # missing -> 1
 
+def test_incident_stores_classified_severity_in_report():
+    m = make_model()
+    report = dict(location=3, type="traffic", severity=2, victims=3)
+
+    inc = m.submit_report(report)
+
+    assert report["severity"] == 3
+    assert inc.state["severity"] == 3
 
 def test_units_needed():
     assert units_needed({"victims": 1}) == 1
@@ -97,7 +105,8 @@ def test_first_step_broadcasts_cfp():
     assert (
         inc.state["status"] == "Negotiating" and inc.state["deadline"] == ROUND_LENGTH
     )
-    assert len(cfps(m)) == 3  # one per ambulance inside the radius
+    assert len(cfps(m)) == 2
+    assert {x.receiver for x in cfps(m)} == {"ambulance_1", "ambulance_2"}  # one per ambulance inside the radius
     assert all(validate_content(P.CALL_FOR_PROPOSALS, x.content) == [] for x in cfps(m))
 
 
@@ -228,6 +237,17 @@ def test_cancel_preempted_opens_a_new_round():
     assert inc.state["status"] == "Negotiating"
     assert cfps(m)[-1].content["units_needed"] == 1
     assert "preempted" in inc.last_decision
+def test_cancel_failure_opens_a_new_round():
+    m, inc = assigned_incident()
+
+    say(m, P.CANCEL, "ambulance_1", inc, reason="failure")
+    go(m, inc, 5)
+
+    assert inc.state["assigned"] == []
+    assert inc.state["round"] == 2
+    assert inc.state["status"] == "Negotiating"
+    assert cfps(m)[-1].content["units_needed"] == 1
+    assert "failure" in inc.last_decision
 
 
 def test_failure_status_opens_a_new_round():
@@ -247,6 +267,20 @@ def test_at_most_one_cfp_round_every_three_steps():
     rounds = max(x.content["round"] for x in cfps(m))
     assert rounds <= 12 // ROUND_LENGTH + 1
     assert urgencies[-1] > urgencies[0]  # urgency keeps rising while nobody answers
+
+def test_urgency_increases_with_waiting_time():
+    m = make_model()
+    inc = m.submit_report(
+        dict(location=3, type="traffic", severity=2, victims=1)
+    )
+
+    initial = inc.state["urgency"]
+
+    go(m, inc, 3)
+    after_three_steps = inc.state["urgency"]
+
+    assert abs(after_three_steps - (initial + 0.15)) < 1e-9
+    assert after_three_steps > initial
 
 
 def test_ui_fields_are_readable():
