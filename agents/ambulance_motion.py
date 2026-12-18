@@ -98,7 +98,7 @@ class MotionMixin:
         task = self.state.get("task")
         if task is None:
             return
-        conv = self.state.get("conversation_id") or task
+        conv = self.state.get("task_conversation") or task
         self.send(P.STATUS_UPDATE, task, conv, {"status": status})
 
     # ---------- replanning ----------

@@ -58,3 +58,27 @@ streamlit run ui/app.py
 3. الوكلاء يحدّثوا `self.state["status"]` وباقي حقول الـ snapshot (ambulance: status/task/route/eta - hospital: free/reserved/occupied/congestion - incident: status).
 4. الـ Metrics تتسجل عن طريق `model.metrics.on_*` بس.
 5. `pytest` لازم يعدي قبل أي PR.
+
+---
+## تشغيل الـ UI (Running the UI)
+
+```bash
+.venv\Scripts\activate
+streamlit run ui/app.py
+```
+
+**الشريط الجانبي (Sidebar):**
+| العنصر | وظيفته |
+|---|---|
+| Scenario / Reset | اختيار السيناريو (S1 إلى S6) وإعادة بدء المحاكاة |
+| Step | تقدّم خطوة واحدة |
+| Run N steps + Speed | تشغيل N خطوة مع تأخير قابل للضبط بين كل خطوة |
+| Events | إغلاق طريق / رفع زحام (بيشتغل تلقائيًا أول ما يتضاف `model.inject_event`) |
+| Replay | slider للرجوع لأي خطوة قديمة |
+| Use fake data | اختبار الخريطة ببيانات وهمية من `ui/fake_data.py` من غير الـ model |
+
+**التابات:**
+- **Map**: شريط KPIs، خريطة حية (الطرق بلون الزحام، المقفول رمادي متقطع، المستشفيات صليب، الحوادث نجوم بحجم الخطورة، الإسعاف مثلثات بلون الحالة)، وجدول الإسعاف.
+- **Log / Explain / Report / Results**: مسؤولية U2.
+
+**ملفات الـ UI:** `app.py` و`map_view.py` و`controls_view.py` و`fake_data.py` (U1)، و`log_view.py` و`explain_view.py` و`report_form.py` و`results_view.py` (U2). الـ UI بيقرأ من `snapshot()` و`messages()` و`explanations()` بس.

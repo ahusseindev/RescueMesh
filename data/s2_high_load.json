@@ -1,0 +1,12 @@
+{
+  "seed": 42,
+  "nodes": 16,
+  "edges": 28,
+  "hospital_capacity": 10,
+  "ambulances": 6,
+  "hospitals": 2,
+  "incident_rate_per_step": 0.4,
+  "steps": 100,
+  "events": []
+}
+
