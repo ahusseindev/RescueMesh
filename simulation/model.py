@@ -11,12 +11,25 @@ from agents.traffic_agent import TrafficAgent
 from .metrics import Metrics
 
 
+REQUIRED_CFG_KEYS = ("seed", "nodes", "edges", "ambulances", "hospitals", "incident_rate_per_step", "steps")
+
+
+def validate_cfg(cfg):
+    """Validate that all required configuration keys are present."""
+    if not isinstance(cfg, dict):
+        raise ValueError("Config must be a dict")
+    missing = [k for k in REQUIRED_CFG_KEYS if k not in cfg]
+    if missing:
+        raise ValueError(f"Missing required config keys: {', '.join(missing)}")
+
+
 class RescueModel:
     def __init__(self, cfg):
+        validate_cfg(cfg)
         self.cfg = cfg
         self.time = 0
         self.rng = random.Random(cfg["seed"] + 1)       # for agent-order shuffling
-        self.bus = MessageBus()
+        self.bus = MessageBus(seed=cfg["seed"])
         self.bus.strict = cfg.get("strict_messages", True)
         self.city = CityGraph(cfg["nodes"], cfg["edges"], cfg["seed"])
         self.metrics = Metrics()
@@ -32,7 +45,14 @@ class RescueModel:
                                         specialties=specs[i % len(specs)])
                           for i in range(cfg["hospitals"])]
         self.incidents = []
-        self.generator = IncidentGenerator(nodes, cfg["incident_rate_per_step"], cfg["seed"])
+        self.generator = IncidentGenerator(
+            nodes,
+            cfg["incident_rate_per_step"],
+            cfg["seed"],
+            severity_weights=cfg.get("severity_weights"),
+            max_victims=cfg.get("max_victims", 3),
+            bursts=cfg.get("bursts"),
+        )
         self._events = sorted(cfg.get("events", []), key=lambda e: e["t"])
 
     # ------------------------------------------------------------ helpers
@@ -59,10 +79,32 @@ class RescueModel:
     def agents(self):
         return [self.traffic, *self.hospitals, *self.ambulances, *self.incidents]
 
+    def active_incidents(self):
+        """Return incidents whose status is not Resolved."""
+        return [i for i in self.incidents if i.state.get("status") != "Resolved"]
+
     def due_events(self):
         """Scenario events scheduled for the CURRENT step (TrafficAgent / failure logic consume these).
         Event schema: {"t": int, "type": "road_closure"|"ambulance_failure"|..., ...}"""
         return [e for e in self._events if e["t"] == self.time]
+
+    def inject_event(self, event):
+        """Inject a dynamic event at the current simulation step."""
+        ev = {**event, "t": self.time}
+        self._events.append(ev)
+        return ev
+
+    def reset(self, cfg=None):
+        """Reset the simulation state using the given config or existing config."""
+        self.__init__(cfg if cfg is not None else self.cfg)
+
+    def dispatch_events(self):
+        """Dispatch scheduled events for the current step (e.g., ambulance_failure)."""
+        for e in self.due_events():
+            if e.get("type") == "ambulance_failure":
+                amb = self.agent(e.get("ambulance_id"))
+                if amb is not None and hasattr(amb, "fail"):
+                    amb.fail()
 
     def submit_report(self, report):
         """Called by the generator AND by the UI form. report = {location,type,severity,victims}"""
@@ -73,15 +115,40 @@ class RescueModel:
 
     # ------------------------------------------------------------ run
     def step(self):
-        self.bus.time = self.time
-        report = self.generator.maybe_spawn(self.time)
-        if report:
+        self.bus.tick(self.time)
+        self.dispatch_events()
+        reports = (
+            self.generator.spawn_step(self.time)
+            if hasattr(self.generator, "spawn_step")
+            else ([r] if (r := self.generator.maybe_spawn(self.time)) else [])
+        )
+        for report in reports:
             self.submit_report(report)
-        order = self.agents()
+        order = [self.traffic, *self.hospitals, *self.ambulances, *self.active_incidents()]
         self.rng.shuffle(order)                      # fairness: no agent always acts first
         for a in order:
             a.step()
+        self.metrics.on_step(self)
         self.time += 1
+
+    def check_invariants(self):
+        """Verify system-wide invariants and return a list of violation descriptions."""
+        violations = []
+        for a in self.ambulances:
+            task = a.state.get("task")
+            if isinstance(task, (list, tuple, set)) and len(task) > 1:
+                violations.append(f"{a.id} has multiple tasks: {task}")
+        for h in self.hospitals:
+            if all(k in h.state for k in ("free", "reserved", "occupied")):
+                total = h.state["free"] + h.state["reserved"] + h.state["occupied"]
+                if total != h.capacity:
+                    violations.append(f"{h.id} bed count mismatch: {total} != capacity {h.capacity}")
+        response_times = getattr(self.metrics, "arrived", {})
+        for i in self.incidents:
+            if i.state.get("status") == "Resolved":
+                if i.id not in response_times and i.state.get("arrival_time") is None:
+                    violations.append(f"{i.id} is Resolved without an arrival time")
+        return violations
 
     def run(self, steps=None):
         for _ in range(steps or self.cfg["steps"]):

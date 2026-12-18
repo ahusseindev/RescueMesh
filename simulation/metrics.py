@@ -59,15 +59,21 @@ class Metrics:
     def summary(self, model):
         resp = [self.arrived[i] - self.created[i] for i in self.arrived]
         h2h = [self.at_hospital[i] - self.created[i] for i in self.at_hospital]
-        avg = lambda xs: sum(xs) / len(xs) if xs else None
+        avg = lambda xs: round(sum(xs) / len(xs), 3) if xs else None
+        sla = self.sla_rate(threshold=8)
+        unserved = len(self.created) - len(self.at_hospital)
         return {
             "avg_response_time": avg(resp),
             "avg_time_to_hospital": avg(h2h),
-            "unserved": len(self.created) - len(self.at_hospital),
+            "unserved": unserved,
+            "unserved_incidents": unserved,
             "replans": self.replans,
+            "replanning_count": self.replans,
             "overloads": self.overloads,
+            "hospital_overload_rate": round(self.overloads / max(1, len(self.at_hospital)), 4),
             "messages": len(model.bus.log),
-            "sla_rate": self.sla_rate(threshold=8),
+            "sla_rate": sla,
+            "critical_sla": sla,
             "utilization": self.utilization(),
             "messages_per_incident": self.messages_per_incident(model),
         }

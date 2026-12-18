@@ -95,6 +95,7 @@ class IncidentAgent(BaseAgent):
 
     def _build_cfp(self):
         """Build the content of a CALL_FOR_PROPOSALS message (see communication/schemas.py)."""
+        delay_pad = 2 * getattr(self.model.bus, "delay_steps", 0)
         return dict(
             incident_id=self.id,
             location=self.report["location"],
@@ -102,7 +103,7 @@ class IncidentAgent(BaseAgent):
             victims=self.report["victims"],
             units_needed=self._missing(),
             required_equipment=required_equipment(self.report),
-            deadline=self.now + ROUND_LENGTH,
+            deadline=self.now + ROUND_LENGTH + delay_pad,
             round=self.state["round"],
         )
 
@@ -144,7 +145,11 @@ class IncidentAgent(BaseAgent):
                 P.ACCEPT_PROPOSAL,
                 w["sender"],
                 self.id,
-                dict(location=self.report["location"], severity=s["severity"]),
+                dict(
+                    location=self.report["location"],
+                    severity=s["severity"],
+                    incident_type=self.report.get("type", "traffic"),
+                ),
             )
         for loser in losers:
             self.send(
@@ -154,7 +159,8 @@ class IncidentAgent(BaseAgent):
             row["winner"] = i < k
         s["award_table"] = table
         s["pending"] = [w["sender"] for w in winners]
-        s["confirm_by"] = self.now + CONFIRM_TIMEOUT
+        delay_pad = 2 * getattr(self.model.bus, "delay_steps", 0)
+        s["confirm_by"] = self.now + CONFIRM_TIMEOUT + delay_pad
         s["stage"] = "awaiting_confirm"
         self.last_decision = (
             f"round {s['round']}: {len(table)} offers, accepted "

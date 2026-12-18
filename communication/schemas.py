@@ -37,8 +37,9 @@ SCHEMAS = {
     },
     # ---- Incident -> Ambulance
     P.ACCEPT_PROPOSAL: {
-        "location": ((int,), True, "node of the incident"),
-        "severity": ((int,), True, "1..4"),
+        "location":      ((int,), True,  "node of the incident"),
+        "severity":      ((int,), True,  "1..4"),
+        "incident_type": ((str,), False, "optional: traffic | cardiac | burn | fracture"),
     },
     P.REJECT_PROPOSAL: {
         "reason": ((str,), False, "optional: better_offer | enough_units"),
@@ -87,7 +88,8 @@ SCHEMAS = {
     P.ACCEPT_BED:  {"hold_until": ((int,), True, "soft-lock expiry step")},
     P.REJECT_BED:  {"reason": ((str,), True, "full | specialty | policy")},
     P.COUNTER_OFFER: {
-        "condition": ((str,), True, "e.g. critical_only"),
+        "condition": ((str,), False, "e.g. critical_only"),
+        "reason": ((str,), False, "optional alias for condition"),
         "hold_until": ((int,), False, ""),
     },
     P.HANDOVER: {
