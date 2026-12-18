@@ -7,3 +7,5 @@ fastapi
 uvicorn
 scipy
 pytest
+httpx
+httpx2

@@ -34,7 +34,7 @@ def _load_results():
     """Return (dataframe, is_fake). Reads per-scenario CSVs written by
     scripts/run_experiments.py (skips summary_stats.csv)."""
     files = [f for f in glob.glob(os.path.join(RESULTS_DIR, "*.csv"))
-             if not f.endswith("summary_stats.csv")]
+             if os.path.basename(f) not in ("summary_stats.csv", "ablation.csv", "radius_study.csv")]
     if files:
         try:
             df = pd.concat([pd.read_csv(f) for f in files], ignore_index=True)
