@@ -218,3 +218,32 @@ def test_critical_mission_preempts_current_mission():
         and msg.content["reason"] == "preempted"
         for msg in cancels
     )
+
+
+def test_resolve_double_award_breaks_equal_utility_by_lower_eta():
+    model = make_model()
+    ambulance = model.ambulances[0]
+    ambulance.state["status"] = "Bidding"
+    ambulance._bids = {
+        "incident_A": {"receiver": "incident_A", "utility": 0.75, "eta": 8.0},
+        "incident_B": {"receiver": "incident_B", "utility": 0.75, "eta": 2.0},
+    }
+    for inc_id in ("incident_A", "incident_B"):
+        model.bus.send(
+            Message(P.ACCEPT_PROPOSAL, inc_id, ambulance.id, inc_id,
+                    {"location": ambulance.location, "severity": 3})
+        )
+    ambulance.step()
+    assert ambulance.state["task"] == "incident_B"
+
+
+def test_order_by_urgency_picks_higher_severity_cfp_first():
+    model = make_model()
+    ambulance = model.ambulances[0]
+    # Send low-severity CFP first, critical CFP second in the same step
+    fake_cfp(model, ambulance.id, incident_id="inc_low", location=ambulance.location, severity=1)
+    fake_cfp(model, ambulance.id, incident_id="inc_crit", location=ambulance.location, severity=4)
+    ambulance.step()
+    proposes = [m for m in model.bus.log if m.performative == P.PROPOSE]
+    assert len(proposes) == 1
+    assert proposes[0].receiver == "inc_crit"

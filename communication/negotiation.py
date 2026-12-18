@@ -30,3 +30,24 @@ def urgency(severity, waiting_time, alpha=ALPHA):
 
 def should_preempt(new_utility, current_utility, on_scene_yet, delta=DELTA):
     return (not on_scene_yet) and (new_utility - current_utility > delta)
+
+
+def _id_num(item_id):
+    tail = str(item_id).split("_")[-1]
+    return int(tail) if tail.isdigit() else 0
+
+
+def resolve_double_award(awards):
+    """Pick winning award: highest utility, then lowest ETA, then smallest numeric id."""
+    if not awards:
+        return None
+    return max(awards, key=lambda a: (round(float(a["utility"]), 9), -float(a["eta"]), -_id_num(a["id"])))
+
+
+def order_by_urgency(incidents):
+    """Sort CFP/incident entries descending by urgency (and severity tie-breaker)."""
+    return sorted(
+        incidents,
+        key=lambda inc: (float(inc.get("urgency", 0)), float(inc.get("severity", 0))),
+        reverse=True,
+    )

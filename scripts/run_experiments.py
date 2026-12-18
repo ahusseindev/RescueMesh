@@ -11,25 +11,14 @@ if ROOT not in sys.path:
 
 import pandas as pd
 import plotly.express as px
-from scipy.stats import wilcoxon
 
 import agents.ambulance_agent as amb_mod
 import agents.ambulance_motion as motion_mod
 import agents.incident_agent as inc_mod
 from baseline.centralized import run_baseline
+from scripts.analyze_results import generate_docs
 from simulation.model import RescueModel
 from simulation.scenarios import SCENARIOS
-
-
-def _wilcoxon_p(a, b):
-    paired = pd.DataFrame({"a": a.values, "b": b.values}).dropna()
-    if len(paired) < 2:
-        return 1.0
-    try:
-        _, p = wilcoxon(paired["a"], paired["b"])
-        return float(p)
-    except ValueError:
-        return 1.0
 
 
 def _parse_seeds(val, seeds_path):
@@ -90,10 +79,10 @@ def main():
     msg_df = pd.DataFrame(msg_breakdown_rows).groupby("scenario", as_index=False).mean(numeric_only=True)
 
     fig_box = px.box(df, x="scenario", y="avg_response_time", color="system", title="Response Time (30 Seeds, NaN if 0 served)")
-    fig_box.write_html(os.path.join(out_dir, "response_box.html"))
+    fig_box.write_html(os.path.join(out_dir, "response_box.html"), include_plotlyjs="cdn")
     sla_df = df.groupby(["scenario", "system"], as_index=False)["critical_sla"].mean()
     fig_bar = px.bar(sla_df, x="scenario", y="critical_sla", color="system", barmode="group", title="Mean Critical SLA")
-    fig_bar.write_html(os.path.join(out_dir, "sla_bar.html"))
+    fig_bar.write_html(os.path.join(out_dir, "sla_bar.html"), include_plotlyjs="cdn")
 
     # Ablation (Preemption on S5, Replanning on S3)
     abl_rows = []
@@ -147,78 +136,59 @@ def main():
     inc_mod.INITIAL_RADIUS = orig_r
     rad_df = pd.DataFrame(rad_rows)
     rad_df.to_csv(os.path.join(out_dir, "radius_study.csv"), index=False)
+
+    # ROUND_LENGTH sweep (1, 2, 3) across S1-S6 x 30 seeds (RescueMesh only)
+    rl_rows = []
+    orig_rl = inc_mod.ROUND_LENGTH
+    for rl in (1, 2, 3):
+        inc_mod.ROUND_LENGTH = rl
+        for sc in scenarios:
+            for seed in seed_list:
+                m = RescueModel({**SCENARIOS[sc], "seed": seed})
+                res = m.run()
+                resolved_cnt = sum(1 for inc in m.incidents if inc.state.get("status") == "Resolved")
+                rl_rows.append({
+                    "round_length": rl,
+                    "scenario": sc,
+                    "seed": seed,
+                    "avg_response_time": res["avg_response_time"],
+                    "critical_sla": res["critical_sla"],
+                    "unserved_incidents": res["unserved_incidents"],
+                    "resolved_incidents": resolved_cnt,
+                    "messages_per_incident": res["messages_per_incident"],
+                })
+    inc_mod.ROUND_LENGTH = orig_rl
+    pd.DataFrame(rl_rows).to_csv(os.path.join(out_dir, "round_length_sweep.csv"), index=False)
+
+    # S2 robustness (at_hospital / created with and without drop_prob=0.1, delay_steps=1) across 20 seeds
+    rob_rows = []
+    for variant, dp, ds in (("clean", 0.0, 0), ("drop_0.1_delay_1", 0.1, 1)):
+        for seed in seed_list[:20]:
+            m = RescueModel({**SCENARIOS["S2_high_load"], "seed": seed})
+            m.bus.drop_prob = dp
+            m.bus.delay_steps = ds
+            m.run()
+            created = max(1, len(m.metrics.created))
+            rob_rows.append({
+                "variant": variant,
+                "seed": seed,
+                "created": len(m.metrics.created),
+                "arrived": len(m.metrics.arrived),
+                "at_hospital": len(m.metrics.at_hospital),
+                "arrived_rate": len(m.metrics.arrived) / created,
+                "hospital_rate": len(m.metrics.at_hospital) / created,
+            })
+    pd.DataFrame(rob_rows).to_csv(os.path.join(out_dir, "s2_robustness.csv"), index=False)
+
+    # Save message breakdown CSV for analyze_results.py
+    pd.DataFrame(msg_breakdown_rows).to_csv(os.path.join(out_dir, "message_breakdown.csv"), index=False)
     rad_summary = rad_df.groupby(["scenario", "radius"], as_index=False).mean(numeric_only=True)
     fig_rad = px.line(rad_summary, x="radius", y="messages_per_incident", color="scenario", markers=True,
                       title="Mean Messages per Incident vs Broadcast Radius (30 Seeds)")
-    fig_rad.write_html(os.path.join(out_dir, "messages_vs_radius.html"))
+    fig_rad.write_html(os.path.join(out_dir, "messages_vs_radius.html"), include_plotlyjs="cdn")
 
-    lines = [
-        "# Experiment Results & Reproduction",
-        "",
-        "## Reproduction Command",
-        "```bash",
-        "python scripts/run_experiments.py --scenario all --seeds 30",
-        "```",
-        "",
-        f"Saved `{len(df)}` rows to `data/results/summary.csv`, ablation to `data/results/ablation.csv`, 30-seed radius study to `data/results/radius_study.csv`, and Plotly charts to `data/results/*.html`. Seeds with 0 served incidents yield `NaN` (excluded from mean and paired Wilcoxon).",
-        "",
-        "## RescueMesh vs Fair Baseline (30 Seeds)",
-        "| Scenario | RM Resp (n) | BL Resp | p (Resp) | RM SLA | BL SLA | p (SLA) | RM Unserved | BL Unserved | p (Unserved) |",
-        "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
-    ]
-    for sc in scenarios:
-        rm_df = df[(df["scenario"] == sc) & (df["system"] == "RescueMesh")].sort_values("seed")
-        bl_df = df[(df["scenario"] == sc) & (df["system"] == "Baseline")].sort_values("seed")
-        p_resp = _wilcoxon_p(rm_df["avg_response_time"], bl_df["avg_response_time"])
-        p_sla = _wilcoxon_p(rm_df["critical_sla"], bl_df["critical_sla"])
-        p_uns = _wilcoxon_p(rm_df["unserved_incidents"], bl_df["unserved_incidents"])
-        n_rm = int(rm_df["avg_response_time"].notna().sum())
-        lines.append(
-            f"| {sc} | {rm_df['avg_response_time'].mean():.2f}±{rm_df['avg_response_time'].std():.2f} ({n_rm}) "
-            f"| {bl_df['avg_response_time'].mean():.2f}±{bl_df['avg_response_time'].std():.2f} | {p_resp:.3g} "
-            f"| {rm_df['critical_sla'].mean():.2f} | {bl_df['critical_sla'].mean():.2f} | {p_sla:.3g} "
-            f"| {rm_df['unserved_incidents'].mean():.2f} | {bl_df['unserved_incidents'].mean():.2f} | {p_uns:.3g} |"
-        )
-
-    lines.extend([
-        "",
-        "## Ablation Study (10 Seeds)",
-        "| Experiment | Variant | Avg Response | Critical SLA | Arrived | Replans | Preemptions |",
-        "| --- | --- | --- | --- | --- | --- | --- |",
-    ])
-    for (tname, var), grp in abl_df.groupby(["test", "variant"]):
-        lines.append(
-            f"| {tname} | {var} | {grp['avg_response_time'].mean():.2f} | {grp['critical_sla'].mean():.2f} "
-            f"| {grp['arrived'].mean():.2f} | {grp['replans'].mean():.2f} | {grp['preemptions'].mean():.2f} |"
-        )
-
-    lines.extend([
-        "",
-        "## Messages vs Broadcast Radius (30 Seeds)",
-        "| Scenario | Radius | Total Messages | Messages / Incident | Avg Response | Arrived | Unserved |",
-        "| --- | --- | --- | --- | --- | --- | --- |",
-    ])
-    for _, row in rad_summary.iterrows():
-        lines.append(
-            f"| {row['scenario']} | {int(row['radius'])} | {row['messages']:.1f} | {row['messages_per_incident']:.2f} "
-            f"| {row['avg_response_time']:.2f} | {row['arrived']:.2f} | {row['unserved_incidents']:.2f} |"
-        )
-
-    lines.extend([
-        "",
-        "## Message Breakdown by Performative Group (30 Seeds)",
-        "| Scenario | Total Messages | UPDATE_ROAD % | STATUS_BEACON % | Negotiation (CNP + Hospital) % |",
-        "| --- | --- | --- | --- | --- |",
-    ])
-    for _, row in msg_df.iterrows():
-        lines.append(
-            f"| {row['scenario']} | {row['total']:.1f} | {row['update_road_pct']:.1f}% | {row['beacon_pct']:.1f}% | {row['negotiation_pct']:.1f}% |"
-        )
-
-    results_md = os.path.join(ROOT, "docs", "results.md")
-    with open(results_md, "w", encoding="utf-8") as f:
-        f.write("\n".join(lines) + "\n")
-    print(f"Updated {results_md}")
+    generate_docs(ROOT)
+    print(f"Updated docs/results.md and report/report.md from {out_dir}")
 
 
 if __name__ == "__main__":
