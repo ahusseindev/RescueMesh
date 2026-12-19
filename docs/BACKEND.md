@@ -1,7 +1,9 @@
 # RescueMesh Backend & Database
 
 ## Running the API
+Before starting the API, install the project dependencies:
 ```bash
+pip install -r requirements.txt
 uvicorn backend.main:app --reload
 ```
 
